@@ -3,7 +3,7 @@ import sys
 import pytest
 import aiohttp
 from aiohttp import ClientSession
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 import importlib.util
 from pathlib import Path
 from types import ModuleType
@@ -13,15 +13,24 @@ pointt_rest_client_path = Path(__file__).parent.parent / "custom_components" / "
 custom_components_pkg = ModuleType("custom_components")
 bosch_pkg = ModuleType("custom_components.bosch")
 bosch_pkg.__path__ = [str(pointt_rest_client_path.parent)]
-sys.modules.setdefault("custom_components", custom_components_pkg)
-sys.modules["custom_components.bosch"] = bosch_pkg
 
-spec = importlib.util.spec_from_file_location(
-    "custom_components.bosch.pointt_rest_client",
-    pointt_rest_client_path,
-)
-pointt_rest_client = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(pointt_rest_client)
+# Scope the stub package to loading this module only; previously it replaced
+# the real `custom_components.bosch` package for the rest of the test session.
+# Shared modules are imported first so their classes stay identical.
+import homeassistant.exceptions  # noqa: E402,F401
+
+_stub_modules = {"custom_components.bosch": bosch_pkg}
+if "custom_components" not in sys.modules:
+    _stub_modules["custom_components"] = custom_components_pkg
+
+with patch.dict(sys.modules, _stub_modules):
+
+    spec = importlib.util.spec_from_file_location(
+        "custom_components.bosch.pointt_rest_client",
+        pointt_rest_client_path,
+    )
+    pointt_rest_client = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(pointt_rest_client)
 
 PointTRestClient = pointt_rest_client.PointTRestClient
 
@@ -123,13 +132,14 @@ async def test_exchange_code_for_tokens_network_error(mock_session):
     # Mock network error
     mock_session.post = MagicMock(side_effect=aiohttp.ClientError("Connection timeout"))
 
-    # Should raise ConfigEntryAuthFailed
-    with pytest.raises(ConfigEntryAuthFailed, match="Cannot connect to authentication server"):
+    # A network error is transient, not an invalid code / credential rejection (A9).
+    with pytest.raises(pointt_rest_client.PointTTransientError, match="Cannot connect to authentication server") as exc_info:
         await exchange_code_for_tokens(
             session=mock_session,
             code="test_code",
             code_verifier="test_verifier"
         )
+    assert not isinstance(exc_info.value, ConfigEntryAuthFailed)
 
 
 @pytest.mark.asyncio
@@ -151,13 +161,15 @@ async def test_exchange_code_for_tokens_invalid_json_response(mock_session):
 
     mock_session.post = MagicMock(return_value=mock_response)
 
-    # Should raise ConfigEntryAuthFailed
-    with pytest.raises(ConfigEntryAuthFailed, match="Invalid response from authentication server"):
+    # Review round 1 / M4: a 200 answer without tokens is a defective server
+    # response (transient), not a rejected code -> no ConfigEntryAuthFailed.
+    with pytest.raises(pointt_rest_client.PointTTransientError, match="Invalid response from authentication server") as exc_info:
         await exchange_code_for_tokens(
             session=mock_session,
             code="test_code",
             code_verifier="test_verifier"
         )
+    assert not isinstance(exc_info.value, ConfigEntryAuthFailed)
 
 
 @pytest.mark.asyncio
@@ -469,3 +481,408 @@ async def test_get_device_info(mock_session):
     assert device_info["uuid"] == "101270435"
     assert device_info["firmware"] == "05.04.00"
     assert device_info["product_id"] == "8737906739"
+
+
+# ---------------------------------------------------------------------------
+# A9: reauth only on a confirmed credential rejection, serialized refresh
+# ---------------------------------------------------------------------------
+
+
+def _token_response(status, *, json_body=None, text="", headers=None, json_error=None):
+    """Build a mocked token endpoint response usable as async context manager."""
+    response = AsyncMock()
+    response.status = status
+    response.headers = headers or {}
+    if json_error is not None:
+        response.json = AsyncMock(side_effect=json_error)
+    else:
+        response.json = AsyncMock(return_value=json_body)
+    response.text = AsyncMock(return_value=text)
+    response.__aenter__ = AsyncMock(return_value=response)
+    response.__aexit__ = AsyncMock(return_value=None)
+    return response
+
+
+def _refresh_client(mock_session):
+    return PointTRestClient(
+        session=mock_session,
+        device_id="101270435",
+        access_token="old_token",
+        refresh_token="refresh_token_123",
+    )
+
+
+@pytest.mark.asyncio
+async def test_refresh_503_is_transient_not_auth_failed(mock_session):
+    """A temporary server error at SingleKey ID must not start a reauth."""
+    from homeassistant.exceptions import ConfigEntryAuthFailed
+
+    mock_session.post = MagicMock(return_value=_token_response(503, text="unavailable"))
+    client = _refresh_client(mock_session)
+
+    with pytest.raises(pointt_rest_client.PointTTransientError) as exc_info:
+        await client.refresh_access_token()
+
+    assert not isinstance(exc_info.value, ConfigEntryAuthFailed)
+    assert exc_info.value.status == 503
+    assert client._refresh_token == "refresh_token_123"
+
+
+@pytest.mark.asyncio
+async def test_refresh_429_is_transient_with_retry_after(mock_session):
+    """Rate limiting is transient and carries the server's Retry-After seconds."""
+    mock_session.post = MagicMock(
+        return_value=_token_response(429, headers={"Retry-After": "120"})
+    )
+    client = _refresh_client(mock_session)
+
+    with pytest.raises(pointt_rest_client.PointTTransientError) as exc_info:
+        await client.refresh_access_token()
+
+    assert exc_info.value.status == 429
+    assert exc_info.value.retry_after == 120.0
+
+
+@pytest.mark.asyncio
+async def test_refresh_client_error_is_transient(mock_session):
+    """Network failures while refreshing are transient."""
+    mock_session.post = MagicMock(side_effect=aiohttp.ClientError("connection reset"))
+    client = _refresh_client(mock_session)
+
+    with pytest.raises(pointt_rest_client.PointTTransientError):
+        await client.refresh_access_token()
+
+
+@pytest.mark.asyncio
+async def test_refresh_timeout_is_transient(mock_session):
+    """Timeouts while refreshing are transient."""
+    import asyncio
+
+    mock_session.post = MagicMock(side_effect=asyncio.TimeoutError())
+    client = _refresh_client(mock_session)
+
+    with pytest.raises(pointt_rest_client.PointTTransientError):
+        await client.refresh_access_token()
+
+
+@pytest.mark.asyncio
+async def test_refresh_invalid_json_is_transient(mock_session):
+    """A 200 answer without parseable JSON is a server problem, not bad credentials."""
+    mock_session.post = MagicMock(
+        return_value=_token_response(200, json_error=ValueError("not json"))
+    )
+    client = _refresh_client(mock_session)
+
+    with pytest.raises(pointt_rest_client.PointTTransientError):
+        await client.refresh_access_token()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("oauth_error", ["invalid_grant", "invalid_client", "unauthorized_client"])
+async def test_refresh_400_with_rejection_error_is_auth_failed(mock_session, oauth_error):
+    """A revoked/invalid refresh token must trigger reauth."""
+    from homeassistant.exceptions import ConfigEntryAuthFailed
+
+    mock_session.post = MagicMock(
+        return_value=_token_response(400, json_body={"error": oauth_error})
+    )
+    client = _refresh_client(mock_session)
+
+    with pytest.raises(ConfigEntryAuthFailed):
+        await client.refresh_access_token()
+
+
+@pytest.mark.asyncio
+async def test_refresh_400_with_other_error_is_transient(mock_session):
+    """A 400 without a credential-rejection error code is not treated as reauth."""
+    from homeassistant.exceptions import ConfigEntryAuthFailed
+
+    mock_session.post = MagicMock(
+        return_value=_token_response(400, json_body={"error": "invalid_request"})
+    )
+    client = _refresh_client(mock_session)
+
+    with pytest.raises(pointt_rest_client.PointTTransientError) as exc_info:
+        await client.refresh_access_token()
+    assert not isinstance(exc_info.value, ConfigEntryAuthFailed)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", [401, 403])
+async def test_refresh_401_403_is_auth_failed(mock_session, status):
+    """401/403 from the token endpoint are confirmed credential rejections."""
+    from homeassistant.exceptions import ConfigEntryAuthFailed
+
+    mock_session.post = MagicMock(return_value=_token_response(status))
+    client = _refresh_client(mock_session)
+
+    with pytest.raises(ConfigEntryAuthFailed):
+        await client.refresh_access_token()
+
+
+@pytest.mark.asyncio
+async def test_parallel_401s_refresh_token_exactly_once(mock_session):
+    """Two concurrent requests hitting 401 must share a single token refresh."""
+    import asyncio
+
+    client = _refresh_client(mock_session)
+    both_rejected = asyncio.Event()
+    rejected_count = 0
+
+    def _make_get_response(url, headers, timeout):
+        del url, timeout
+        response = AsyncMock()
+        if headers["Authorization"] == "Bearer old_token":
+
+            async def _enter_rejected(*_args):
+                nonlocal rejected_count
+                rejected_count += 1
+                if rejected_count == 2:
+                    both_rejected.set()
+                await both_rejected.wait()
+                return response
+
+            response.__aenter__ = _enter_rejected
+            response.raise_for_status = MagicMock(
+                side_effect=aiohttp.ClientResponseError(
+                    request_info=MagicMock(), history=(), status=401, message="Unauthorized"
+                )
+            )
+        else:
+            response.__aenter__ = AsyncMock(return_value=response)
+            response.raise_for_status = MagicMock()
+            response.json = AsyncMock(return_value={"value": 21.5})
+        response.__aexit__ = AsyncMock(return_value=None)
+        return response
+
+    token_response = _token_response(
+        200, json_body={"access_token": "new_token", "refresh_token": "new_refresh"}
+    )
+
+    async def _enter_token(*_args):
+        await asyncio.sleep(0)
+        return token_response
+
+    token_response.__aenter__ = _enter_token
+    mock_session.get = MagicMock(side_effect=_make_get_response)
+    mock_session.post = MagicMock(return_value=token_response)
+
+    results = await asyncio.gather(
+        client.get_resource("/zones/zn1/temperatureActual"),
+        client.get_resource("/zones/zn1/temperatureHeatingSetpoint"),
+    )
+
+    assert results == [{"value": 21.5}, {"value": 21.5}]
+    assert mock_session.post.call_count == 1
+    assert client._access_token == "new_token"
+
+
+@pytest.mark.asyncio
+async def test_bulk_retries_once_after_401_with_refreshed_token(mock_session):
+    """The bulk endpoint shares the 401-refresh-retry behaviour."""
+    client = _refresh_client(mock_session)
+
+    unauthorized = _token_response(401, text="Unauthorized")
+    success = _token_response(200, json_body=[{"gatewayId": "101270435", "resourcePaths": []}])
+    token_response = _token_response(
+        200, json_body={"access_token": "new_token", "refresh_token": "new_refresh"}
+    )
+    mock_session.post = MagicMock(side_effect=[unauthorized, token_response, success])
+
+    result = await client.post_bulk_resources(["/zones/zn1/temperatureActual"])
+
+    assert result == [{"gatewayId": "101270435", "resourcePaths": []}]
+    assert mock_session.post.call_args_list[2].kwargs["headers"]["Authorization"] == "Bearer new_token"
+
+
+@pytest.mark.asyncio
+async def test_exchange_code_server_error_is_transient(mock_session):
+    """A 5xx during the code exchange is not an invalid code."""
+    mock_session.post = MagicMock(return_value=_token_response(502, text="bad gateway"))
+
+    with pytest.raises(pointt_rest_client.PointTTransientError) as exc_info:
+        await pointt_rest_client.exchange_code_for_tokens(
+            session=mock_session, code="code", code_verifier="verifier"
+        )
+    assert exc_info.value.status == 502
+
+
+# ---------------------------------------------------------------------------
+# Review round 1 – M4: a defective HTTP 200 must never overwrite credentials
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"access_token": None, "refresh_token": None},
+        {"access_token": "", "refresh_token": "new_refresh"},
+        {"access_token": 123, "refresh_token": "new_refresh"},
+        {"access_token": "new_token", "refresh_token": None},
+        {"access_token": "new_token", "refresh_token": ""},
+        {"access_token": "new_token", "refresh_token": ["x"]},
+        ["not", "a", "dict"],
+    ],
+)
+async def test_refresh_defective_200_keeps_state_and_skips_callback(mock_session, body):
+    """Invalid token pairs are transient: old tokens kept, no persistence, no reauth."""
+    from homeassistant.exceptions import ConfigEntryAuthFailed
+
+    callback = AsyncMock()
+    client = PointTRestClient(
+        session=mock_session,
+        device_id="101270435",
+        access_token="old_token",
+        refresh_token="refresh_token_123",
+        token_update_callback=callback,
+    )
+    mock_session.post = MagicMock(return_value=_token_response(200, json_body=body))
+
+    with pytest.raises(pointt_rest_client.PointTTransientError) as exc_info:
+        await client.refresh_access_token()
+
+    assert not isinstance(exc_info.value, ConfigEntryAuthFailed)
+    assert client._access_token == "old_token"
+    assert client._refresh_token == "refresh_token_123"
+    callback.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_refresh_without_refresh_token_key_keeps_existing_one(mock_session):
+    """An omitted (optional) refresh_token keeps the current refresh token."""
+    callback = AsyncMock()
+    client = PointTRestClient(
+        session=mock_session,
+        device_id="101270435",
+        access_token="old_token",
+        refresh_token="refresh_token_123",
+        token_update_callback=callback,
+    )
+    mock_session.post = MagicMock(
+        return_value=_token_response(200, json_body={"access_token": "new_token"})
+    )
+
+    assert await client.refresh_access_token() == "new_token"
+    assert client._refresh_token == "refresh_token_123"
+    callback.assert_awaited_once_with("new_token", "refresh_token_123")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"access_token": "a", "refresh_token": None},
+        {"access_token": None, "refresh_token": "r"},
+        {"access_token": "", "refresh_token": "r"},
+        {"access_token": "a"},
+    ],
+)
+async def test_exchange_defective_200_is_transient(mock_session, body):
+    """The code exchange requires both tokens as non-empty strings."""
+    mock_session.post = MagicMock(return_value=_token_response(200, json_body=body))
+
+    with pytest.raises(pointt_rest_client.PointTTransientError):
+        await pointt_rest_client.exchange_code_for_tokens(
+            session=mock_session, code="code", code_verifier="verifier"
+        )
+
+
+# ---------------------------------------------------------------------------
+# Review round 1 – Nit: Retry-After only as non-negative integer seconds
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("header", "expected"),
+    [
+        ("120", 120.0),
+        ("0", 0.0),
+        (" 30 ", 30.0),
+        ("inf", None),
+        ("Infinity", None),
+        ("nan", None),
+        ("-5", None),
+        ("1.5", None),
+        ("1e3", None),
+        ("Wed, 21 Oct 2026 07:28:00 GMT", None),
+        (None, None),
+    ],
+)
+def test_retry_after_accepts_only_integer_seconds(header, expected):
+    response = MagicMock()
+    response.headers = {} if header is None else {"Retry-After": header}
+    assert pointt_rest_client._parse_retry_after(response) == expected
+
+
+# ---------------------------------------------------------------------------
+# Review round 2 – F5: oversized Retry-After is discarded
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("header", "expected"),
+    # Round 3: values above one day are capped (86401 -> 86400), only
+    # unrepresentable digit strings are discarded.
+    [("86400", 86400.0), ("86401", 86400.0), ("9" * 20, None), ("1" * 310, None)],
+)
+def test_retry_after_rejects_oversized_values(header, expected):
+    response = MagicMock()
+    response.headers = {"Retry-After": header}
+    assert pointt_rest_client._parse_retry_after(response) == expected
+
+
+@pytest.mark.asyncio
+async def test_refresh_429_with_oversized_retry_after_stays_transient(mock_session):
+    """HTTP 429 with an unrepresentable Retry-After: transient, retry_after None, no reauth."""
+    from homeassistant.exceptions import ConfigEntryAuthFailed
+
+    mock_session.post = MagicMock(
+        return_value=_token_response(429, headers={"Retry-After": "1" * 310})
+    )
+    client = _refresh_client(mock_session)
+
+    with pytest.raises(pointt_rest_client.PointTTransientError) as exc_info:
+        await client.refresh_access_token()
+
+    assert not isinstance(exc_info.value, ConfigEntryAuthFailed)
+    assert exc_info.value.status == 429
+    assert exc_info.value.retry_after is None
+    assert client._refresh_token == "refresh_token_123"
+
+
+# ---------------------------------------------------------------------------
+# Review round 3 – Nit: leading zeros, overflow guard separate from the cap
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("header", "expected"),
+    [
+        ("000120", 120.0),
+        ("0000", 0.0),
+        ("00086400", 86400.0),
+        ("86401", 86400.0),
+        ("172800", 86400.0),
+        ("999999999999999", 86400.0),  # 15 significant digits: representable, capped
+        ("0" * 50 + "120", 120.0),  # leading zeros do not count towards the guard
+        ("1" * 16, None),  # beyond the overflow guard: discarded
+    ],
+)
+def test_retry_after_leading_zeros_and_cap(header, expected):
+    response = MagicMock()
+    response.headers = {"Retry-After": header}
+    assert pointt_rest_client._parse_retry_after(response) == expected
+
+
+@pytest.mark.asyncio
+async def test_refresh_429_with_long_retry_after_is_capped_to_one_day(mock_session):
+    mock_session.post = MagicMock(
+        return_value=_token_response(429, headers={"Retry-After": "172800"})
+    )
+    client = _refresh_client(mock_session)
+
+    with pytest.raises(pointt_rest_client.PointTTransientError) as exc_info:
+        await client.refresh_access_token()
+
+    assert exc_info.value.retry_after == 86400.0

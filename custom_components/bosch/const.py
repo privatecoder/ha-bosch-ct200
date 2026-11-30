@@ -23,6 +23,9 @@ SERVICE_GET = "send_custom_get"
 SERVICE_UPDATE = "update_thermostat"
 
 SCAN_INTERVAL = timedelta(seconds=60)
+# A modeled value counts as stale (entity unavailable) when its resource path
+# was not validly received from PointT for longer than this.
+STALE_AFTER = timedelta(minutes=10)
 
 DEVICE_ID = "device_id"
 REFRESH_TOKEN = "refresh_token"

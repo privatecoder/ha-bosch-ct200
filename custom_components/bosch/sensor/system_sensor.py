@@ -11,13 +11,13 @@ from homeassistant.const import PERCENTAGE, UnitOfTemperature
 from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from ..bosch_entity import BoschEntity
+from ..bosch_entity import BoschCoordinatorEntity, BoschEntity
 from ..const import DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
 
 
-class RestSystemSensor(CoordinatorEntity, BoschEntity, SensorEntity):
+class RestSystemSensor(BoschCoordinatorEntity, BoschEntity, SensorEntity):
     """Representation of a REST system sensor."""
 
     # Sensor configuration mapping
@@ -83,6 +83,7 @@ class RestSystemSensor(CoordinatorEntity, BoschEntity, SensorEntity):
         self._attr_state_class = config.get("state_class")
         self._attr_entity_category = config.get("entity_category")
         self._api_path = config.get("api_path")
+        self._source_path = self._api_path
 
         # Generate unique ID
         self._attr_unique_id = f"{uuid}_system_{sensor_type}"

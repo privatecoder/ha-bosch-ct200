@@ -1,5 +1,6 @@
 """Tests for OAuth2 helper utilities."""
 import sys
+from unittest.mock import patch
 import re
 import importlib.util
 from pathlib import Path
@@ -10,15 +11,24 @@ oauth_helper_path = Path(__file__).parent.parent / "custom_components" / "bosch"
 custom_components_pkg = ModuleType("custom_components")
 bosch_pkg = ModuleType("custom_components.bosch")
 bosch_pkg.__path__ = [str(oauth_helper_path.parent)]
-sys.modules.setdefault("custom_components", custom_components_pkg)
-sys.modules["custom_components.bosch"] = bosch_pkg
 
-spec = importlib.util.spec_from_file_location(
-    "custom_components.bosch.oauth_helper",
-    oauth_helper_path,
-)
-oauth_helper = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(oauth_helper)
+# Scope the stub package to loading this module only; previously it replaced
+# the real `custom_components.bosch` package for the rest of the test session.
+# Shared modules are imported first so their classes stay identical.
+import homeassistant.exceptions  # noqa: E402,F401
+
+_stub_modules = {"custom_components.bosch": bosch_pkg}
+if "custom_components" not in sys.modules:
+    _stub_modules["custom_components"] = custom_components_pkg
+
+with patch.dict(sys.modules, _stub_modules):
+
+    spec = importlib.util.spec_from_file_location(
+        "custom_components.bosch.oauth_helper",
+        oauth_helper_path,
+    )
+    oauth_helper = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(oauth_helper)
 
 generate_pkce_pair = oauth_helper.generate_pkce_pair
 build_auth_url = oauth_helper.build_auth_url

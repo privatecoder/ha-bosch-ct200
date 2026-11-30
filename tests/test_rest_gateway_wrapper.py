@@ -1,6 +1,7 @@
 """Tests for the CT200 REST gateway wrapper."""
 import pytest
-from unittest.mock import AsyncMock, MagicMock
+from datetime import timedelta
+from unittest.mock import AsyncMock, MagicMock, patch
 import importlib.util
 from pathlib import Path
 import sys
@@ -11,34 +12,54 @@ mock_pointt_rest_client = MagicMock()
 mock_const = MagicMock()
 mock_const.DEVICE_ID = "device_id"
 mock_const.UUID = "uuid"
+mock_const.STALE_AFTER = timedelta(minutes=10)
 mock_rest_zone = MagicMock()
 mock_rest_heating_circuit = MagicMock()
 mock_rest_dhw_circuit = MagicMock()
 
-sys.modules['homeassistant.config_entries'] = mock_config_entries
-sys.modules['custom_components.bosch.pointt_rest_client'] = mock_pointt_rest_client
-sys.modules['custom_components.bosch.const'] = mock_const
-sys.modules['custom_components.bosch.rest_zone'] = mock_rest_zone
-sys.modules['custom_components.bosch.rest_heating_circuit'] = mock_rest_heating_circuit
-sys.modules['custom_components.bosch.rest_dhw_circuit'] = mock_rest_dhw_circuit
+# The mocks are only installed while the wrapper module is loaded, so they do
+# not leak into other test modules (previously they replaced the real const /
+# rest_zone / ... modules in sys.modules for the rest of the session).
+_mocked_modules = {
+    'homeassistant.config_entries': mock_config_entries,
+    'custom_components.bosch.pointt_rest_client': mock_pointt_rest_client,
+    'custom_components.bosch.const': mock_const,
+    'custom_components.bosch.rest_zone': mock_rest_zone,
+    'custom_components.bosch.rest_heating_circuit': mock_rest_heating_circuit,
+    'custom_components.bosch.rest_dhw_circuit': mock_rest_dhw_circuit,
+}
 
-# Now load the module
-rest_gateway_wrapper_path = Path(__file__).parent.parent / "custom_components" / "bosch" / "rest_gateway_wrapper.py"
-spec = importlib.util.spec_from_file_location(
-    "custom_components.bosch.rest_gateway_wrapper",
-    rest_gateway_wrapper_path,
-)
-rest_gateway_wrapper = importlib.util.module_from_spec(spec)
+# Import the real shared modules first so patch.dict keeps them (and their
+# exception classes) in sys.modules after the wrapper has been loaded.
+import homeassistant.exceptions  # noqa: E402,F401
+import homeassistant.helpers.update_coordinator  # noqa: E402,F401
+import custom_components.bosch.exceptions  # noqa: E402,F401
 
-# Inject the mocked modules into the wrapper's namespace
-rest_gateway_wrapper.PointTRestClient = MagicMock()
-rest_gateway_wrapper.ConfigEntry = MagicMock()
-rest_gateway_wrapper.DEVICE_ID = "device_id"
-rest_gateway_wrapper.UUID = "uuid"
+with patch.dict(sys.modules, _mocked_modules):
+    # Now load the module
+    rest_gateway_wrapper_path = Path(__file__).parent.parent / "custom_components" / "bosch" / "rest_gateway_wrapper.py"
+    spec = importlib.util.spec_from_file_location(
+        "custom_components.bosch.rest_gateway_wrapper",
+        rest_gateway_wrapper_path,
+    )
+    rest_gateway_wrapper = importlib.util.module_from_spec(spec)
 
-spec.loader.exec_module(rest_gateway_wrapper)
+    # Inject the mocked modules into the wrapper's namespace
+    rest_gateway_wrapper.PointTRestClient = MagicMock()
+    rest_gateway_wrapper.ConfigEntry = MagicMock()
+    rest_gateway_wrapper.DEVICE_ID = "device_id"
+    rest_gateway_wrapper.UUID = "uuid"
+
+    spec.loader.exec_module(rest_gateway_wrapper)
 
 RestGatewayWrapper = rest_gateway_wrapper.RestGatewayWrapper
+
+
+def _value_for(path, prefix):
+    """Realistic test value: numbers for numeric leaves (review M1), else a marker string."""
+    if path in RestGatewayWrapper.NUMERIC_ENDPOINTS:
+        return 21.5
+    return f"{prefix}:{path}"
 
 
 def _make_async_zone_mock():
@@ -174,7 +195,7 @@ async def test_wrapper_update(mock_client, mock_entry):
                         "serverStatus": 200,
                         "gatewayResponse": {
                             "status": 200,
-                            "payload": {"id": path, "value": f"bulk:{path}", "type": "string"},
+                            "payload": {"id": path, "value": _value_for(path, "bulk"), "type": "string"},
                         },
                     }
                     for path in RestGatewayWrapper.BULK_PRIMARY_ENDPOINTS
@@ -254,8 +275,13 @@ async def test_wrapper_continues_with_later_bulk_groups_after_one_group_is_rejec
         "supplemental": ["/system/sensors/temperatures/outdoor_t1"],
     }
 
+    # A8: the first group fails on both attempts (initial + one retry); the
+    # second group answers. Previously the mock fed group 2's answer to the
+    # first group's retry, which only passed because unrequested paths were
+    # accepted into the cache.
     mock_client.post_bulk_resources = AsyncMock(
         side_effect=[
+            Exception("400 bad request"),
             Exception("400 bad request"),
             [
                 {
@@ -281,11 +307,13 @@ async def test_wrapper_continues_with_later_bulk_groups_after_one_group_is_rejec
 
     await wrapper.update()
 
-    assert mock_client.post_bulk_resources.await_count == 2
+    assert mock_client.post_bulk_resources.await_count == 3
     assert wrapper.get_cached_resource("/system/sensors/temperatures/outdoor_t1") == {
         "id": "/system/sensors/temperatures/outdoor_t1",
         "value": 17.0,
     }
+    assert wrapper.is_path_fresh("/system/sensors/temperatures/outdoor_t1")
+    assert not wrapper.is_path_fresh("/zones/zn1/temperatureActual")
     mock_client.get_resource.assert_not_called()
 
 
@@ -336,9 +364,17 @@ async def test_wrapper_blacklists_forbidden_bulk_paths(mock_client, mock_entry):
     wrapper = RestGatewayWrapper(client=mock_client, entry=mock_entry)
 
     forbidden_path = "/zones/zn1/testForbidden"
+    good_path = "/zones/zn1/temperatureActual"
     wrapper._bulk_blacklist.discard(forbidden_path)
-    wrapper.BULK_REQUEST_GROUPS = {"core": [forbidden_path]}
+    wrapper.BULK_REQUEST_GROUPS = {"core": [forbidden_path, good_path]}
 
+    good_entry = {
+        "resourcePath": good_path,
+        "serverStatus": 200,
+        "gatewayResponse": {"status": 200, "payload": {"id": good_path, "value": 20.0}},
+    }
+    # A8: a cycle needs at least one valid path, otherwise it is a total
+    # outage (UpdateFailed). The group therefore also contains a good path.
     mock_client.post_bulk_resources = AsyncMock(
         side_effect=[
             [
@@ -349,11 +385,12 @@ async def test_wrapper_blacklists_forbidden_bulk_paths(mock_client, mock_entry):
                             "resourcePath": forbidden_path,
                             "serverStatus": 403,
                             "gatewayResponse": None,
-                        }
+                        },
+                        good_entry,
                     ],
                 }
             ],
-            [],
+            [{"gatewayId": "101270435", "resourcePaths": [good_entry]}],
         ]
     )
     mock_client.get_resource = AsyncMock(return_value=None)
@@ -364,8 +401,10 @@ async def test_wrapper_blacklists_forbidden_bulk_paths(mock_client, mock_entry):
     await wrapper.update()
 
     first_call = mock_client.post_bulk_resources.await_args_list[0].args[0]
+    second_call = mock_client.post_bulk_resources.await_args_list[1].args[0]
     assert forbidden_path in first_call
-    assert mock_client.post_bulk_resources.await_count == 1
+    assert forbidden_path not in second_call
+    assert second_call == [good_path]
 
 
 @pytest.mark.asyncio
@@ -389,6 +428,23 @@ async def test_wrapper_update_raises_on_error(mock_client, mock_entry):
     mock_zone = MagicMock()
     mock_zone.update = AsyncMock(side_effect=Exception("API error"))
     wrapper._zones["zn1"] = mock_zone
+    # A8: a valid bulk answer is needed, otherwise the cycle already fails as
+    # a total outage before the zone update runs.
+    path = "/zones/zn1/temperatureActual"
+    mock_client.post_bulk_resources = AsyncMock(
+        return_value=[
+            {
+                "gatewayId": "101270435",
+                "resourcePaths": [
+                    {
+                        "resourcePath": path,
+                        "serverStatus": 200,
+                        "gatewayResponse": {"status": 200, "payload": {"id": path, "value": 20.0}},
+                    }
+                ],
+            }
+        ]
+    )
 
     with pytest.raises(Exception, match="API error"):
         await wrapper.update()
@@ -414,7 +470,7 @@ async def test_update_populates_system_cache(mock_client, mock_entry):
                         "serverStatus": 200,
                         "gatewayResponse": {
                             "status": 200,
-                            "payload": {"id": path, "value": f"mocked:{path}", "type": "string"},
+                            "payload": {"id": path, "value": _value_for(path, "mocked"), "type": "string"},
                         },
                     }
                     for path in RestGatewayWrapper.SYSTEM_ENDPOINTS
@@ -434,7 +490,7 @@ async def test_update_populates_system_cache(mock_client, mock_entry):
     for endpoint in RestGatewayWrapper.SYSTEM_ENDPOINTS:
         assert endpoint in cache, f"Missing endpoint in cache: {endpoint}"
         assert cache[endpoint] is not None, f"Endpoint {endpoint} should not be None"
-        assert cache[endpoint]["value"] == f"mocked:{endpoint}"
+        assert cache[endpoint]["value"] == _value_for(endpoint, "mocked")
 
 
 @pytest.mark.asyncio
@@ -454,7 +510,7 @@ async def test_update_system_cache_survives_single_endpoint_failure(mock_client,
                         "serverStatus": 504 if path == failing_endpoint else 200,
                         "gatewayResponse": None if path == failing_endpoint else {
                             "status": 200,
-                            "payload": {"id": path, "value": f"mocked:{path}", "type": "string"},
+                            "payload": {"id": path, "value": _value_for(path, "mocked"), "type": "string"},
                         },
                     }
                     for path in RestGatewayWrapper.SYSTEM_ENDPOINTS
@@ -478,13 +534,21 @@ async def test_update_system_cache_survives_single_endpoint_failure(mock_client,
 
 @pytest.mark.asyncio
 async def test_update_system_cache_handles_exception(mock_client, mock_entry):
-    """Bulk exceptions leave cache empty and do not trigger leaf reads."""
+    """A total bulk outage fails the update (A8), leaves the cache empty and
+    does not trigger leaf reads.
+
+    Before A8 this test asserted that a completely failed poll returned
+    normally, which made a cloud outage look like a stable state in HA.
+    """
+    from homeassistant.helpers.update_coordinator import UpdateFailed
+
     wrapper = RestGatewayWrapper(client=mock_client, entry=mock_entry)
 
     mock_client.post_bulk_resources = AsyncMock(side_effect=Exception("Simulated network error"))
     mock_client.get_resource = AsyncMock(return_value={"value": "unexpected"})
 
-    await wrapper.update()
+    with pytest.raises(UpdateFailed):
+        await wrapper.update()
 
     cache = wrapper.system_cache
     assert isinstance(cache, dict)

@@ -802,12 +802,24 @@ def _returns_step_call(function: ast.AsyncFunctionDef, step_name: str) -> bool:
     return False
 
 
+def _load_exceptions_module():
+    """Load the integration's exceptions module standalone (no HA imports)."""
+    path = Path(__file__).parent.parent / "custom_components" / "bosch" / "exceptions.py"
+    spec = importlib.util.spec_from_file_location("custom_components.bosch.exceptions", path)
+    module = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(module)
+    return module
+
+
 def _load_bosch_init_runtime_module():
     init_path = Path(__file__).parent.parent / "custom_components" / "bosch" / "__init__.py"
     module_name = "custom_components.bosch"
+    exceptions_module = _load_exceptions_module()
 
     fake_modules = {
         "custom_components": ModuleType("custom_components"),
+        "custom_components.bosch.exceptions": exceptions_module,
         "custom_components.bosch.const": _module_with_attrs(
             "custom_components.bosch.const",
             ACCESS_TOKEN="access_token",
@@ -881,6 +893,7 @@ def _load_bosch_init_runtime_module():
         module = importlib.util.module_from_spec(spec)
         assert spec.loader is not None
         spec.loader.exec_module(module)
+        module._exceptions_module = exceptions_module
         return module
 
 
@@ -962,9 +975,11 @@ def _load_bosch_config_flow_runtime_module():
         PointTRestClient=MagicMock(),
         exchange_code_for_tokens=_exchange_code_for_tokens,
     )
+    exceptions_module = _load_exceptions_module()
     fake_modules = {
         "custom_components": _package_module("custom_components"),
         "custom_components.bosch": _package_module("custom_components.bosch"),
+        "custom_components.bosch.exceptions": exceptions_module,
         "custom_components.bosch.const": _module_with_attrs(
             "custom_components.bosch.const",
             ACCESS_TOKEN="access_token",
@@ -1015,6 +1030,7 @@ def _load_bosch_config_flow_runtime_module():
         spec.loader.exec_module(module)
         module.ConfigEntryAuthFailed = auth_failed_error
         module._pointt_rest_client_module = pointt_rest_client_module
+        module._exceptions_module = exceptions_module
         yield module
 
 
@@ -1029,3 +1045,469 @@ def _module_with_attrs(name: str, **attrs):
     for attr_name, value in attrs.items():
         setattr(module, attr_name, value)
     return module
+
+
+# ---------------------------------------------------------------------------
+# A9: transient auth-server failures in the config flow and coordinator
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("status", "expected_error"),
+    [(None, "network_error"), (503, "service_unavailable"), (429, "service_unavailable")],
+)
+async def test_oauth_browser_step_maps_transient_exchange_errors(status, expected_error):
+    """Network/server errors during the code exchange are not 'invalid code'."""
+    with _load_bosch_config_flow_runtime_module() as module:
+        handler = module.BoschFlowHandler()
+        handler.hass = object()
+        transient = module._exceptions_module.PointTTransientError("boom", status=status)
+
+        with patch.object(
+            module._pointt_rest_client_module,
+            "exchange_code_for_tokens",
+            AsyncMock(side_effect=transient),
+        ):
+            result = await handler.async_step_oauth_browser({"code": "raw-auth-code"})
+
+        assert result["type"] == "form"
+        assert result["step_id"] == "oauth_browser"
+        assert result["errors"] == {"base": expected_error}
+
+
+@pytest.mark.asyncio
+async def test_reauth_step_maps_transient_exchange_errors():
+    """Reauth must show a retryable connection error on transient failures."""
+    with _load_bosch_config_flow_runtime_module() as module:
+        handler = module.BoschFlowHandler()
+        entry = SimpleNamespace(entry_id="entry-1", data={"device_id": "101426422"})
+        handler.hass = SimpleNamespace(
+            config_entries=SimpleNamespace(async_get_entry=lambda entry_id: entry)
+        )
+        handler.context = {"entry_id": "entry-1"}
+        transient = module._exceptions_module.PointTTransientError("boom", status=None)
+
+        with patch.object(
+            module._pointt_rest_client_module,
+            "exchange_code_for_tokens",
+            AsyncMock(side_effect=transient),
+        ):
+            result = await handler.async_step_reauth_confirm({"code": "raw-auth-code"})
+
+        assert result["type"] == "form"
+        assert result["step_id"] == "reauth_confirm"
+        assert result["errors"] == {"base": "network_error"}
+
+
+@pytest.mark.asyncio
+async def test_update_gateway_maps_transient_error_to_update_failed_not_reauth():
+    """A transient token-refresh failure during polling must become UpdateFailed."""
+    module = _load_bosch_init_runtime_module()
+    transient = module._exceptions_module.PointTTransientError(
+        "Token refresh failed with HTTP 429", status=429, retry_after=90.0
+    )
+    gateway = SimpleNamespace(update=AsyncMock(side_effect=transient))
+
+    with pytest.raises(module.UpdateFailed) as exc_info:
+        await module.async_update_gateway(gateway)
+
+    assert not isinstance(exc_info.value, module.ConfigEntryAuthFailed)
+    assert getattr(exc_info.value, "retry_after", None) == 90.0
+
+
+@pytest.mark.asyncio
+async def test_update_gateway_keeps_auth_failed_and_update_failed():
+    """Confirmed auth failures and explicit UpdateFailed pass through unchanged."""
+    module = _load_bosch_init_runtime_module()
+
+    auth_failed = module.ConfigEntryAuthFailed("rejected")
+    gateway = SimpleNamespace(update=AsyncMock(side_effect=auth_failed))
+    with pytest.raises(module.ConfigEntryAuthFailed):
+        await module.async_update_gateway(gateway)
+
+    update_failed = module.UpdateFailed("no data")
+    gateway = SimpleNamespace(update=AsyncMock(side_effect=update_failed))
+    with pytest.raises(module.UpdateFailed) as exc_info:
+        await module.async_update_gateway(gateway)
+    assert exc_info.value is update_failed
+
+
+# ---------------------------------------------------------------------------
+# A11: gateway without a usable UUID
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_flow_falls_back_to_device_id_when_uuid_is_none():
+    """A CT200 answering without a UUID leaf gets the stable gateway ID as uuid."""
+    with _load_bosch_config_flow_runtime_module() as module:
+        handler = module.BoschFlowHandler()
+        handler.hass = object()
+        handler._pending_access_token = "access-token"
+        handler._pending_refresh_token = "refresh-token"
+        handler._pending_gateways = [{"deviceId": "101426422", "deviceType": "rrc2"}]
+
+        ct200_client = MagicMock()
+        ct200_client.get_device_info = AsyncMock(
+            return_value={"uuid": None, "firmware": "1.0", "product_id": "ct200"}
+        )
+        module._pointt_rest_client_module.PointTRestClient.return_value = ct200_client
+
+        result = await handler.async_step_select_gateway({"device_id": "101426422"})
+
+        assert result["type"] == "create_entry"
+        assert result["data"]["uuid"] == "101426422"
+        assert handler.unique_id == "101426422"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("bad_uuid", [None, ""])
+async def test_setup_entry_repairs_entry_without_uuid(bad_uuid):
+    """Existing entries with an empty uuid are repaired instead of failing to load."""
+    module = _load_bosch_init_runtime_module()
+    entry = SimpleNamespace(
+        entry_id="entry-1",
+        unique_id=None,
+        data={
+            "device_id": "101426422",
+            "uuid": bad_uuid,
+            "access_token": "a",
+            "refresh_token": "r",
+        },
+    )
+
+    def _update_entry(target, *, data=None, unique_id=None):
+        if data is not None:
+            target.data = data
+        if unique_id is not None:
+            target.unique_id = unique_id
+        return True
+
+    hass = SimpleNamespace(
+        data={},
+        config_entries=SimpleNamespace(
+            async_update_entry=MagicMock(side_effect=_update_entry),
+            async_forward_entry_setups=AsyncMock(return_value=True),
+        ),
+    )
+    gateway = SimpleNamespace(
+        initialize=AsyncMock(return_value=True), device_name=None, firmware=None
+    )
+    coordinator = SimpleNamespace(async_config_entry_first_refresh=AsyncMock())
+    module.RestGatewayWrapper = MagicMock(return_value=gateway)
+    module.DataUpdateCoordinator = MagicMock(return_value=coordinator)
+    module.async_register_services = MagicMock()
+    module.dr = SimpleNamespace(async_get=MagicMock())
+
+    assert await module.async_setup_entry(hass, entry) is True
+
+    assert entry.data["uuid"] == "101426422"
+    assert entry.unique_id == "101426422"
+    assert "101426422" in hass.data["bosch"]
+
+
+@pytest.mark.asyncio
+async def test_setup_entry_keeps_existing_valid_uuid():
+    """Entries with a real UUID are left untouched."""
+    module = _load_bosch_init_runtime_module()
+    entry = SimpleNamespace(
+        entry_id="entry-1",
+        unique_id="uuid-real",
+        data={
+            "device_id": "101426422",
+            "uuid": "uuid-real",
+            "access_token": "a",
+            "refresh_token": "r",
+        },
+    )
+    hass = SimpleNamespace(
+        data={},
+        config_entries=SimpleNamespace(
+            async_update_entry=MagicMock(),
+            async_forward_entry_setups=AsyncMock(return_value=True),
+        ),
+    )
+    gateway = SimpleNamespace(
+        initialize=AsyncMock(return_value=True), device_name=None, firmware=None
+    )
+    module.RestGatewayWrapper = MagicMock(return_value=gateway)
+    module.DataUpdateCoordinator = MagicMock(
+        return_value=SimpleNamespace(async_config_entry_first_refresh=AsyncMock())
+    )
+    module.async_register_services = MagicMock()
+    module.dr = SimpleNamespace(async_get=MagicMock())
+
+    assert await module.async_setup_entry(hass, entry) is True
+
+    hass.config_entries.async_update_entry.assert_not_called()
+    assert "uuid-real" in hass.data["bosch"]
+
+
+# ---------------------------------------------------------------------------
+# Review round 1 – M3: token rotation inside the flow must not be lost
+# ---------------------------------------------------------------------------
+
+
+def _client_factory(module, clients):
+    """Make PointTRestClient(...) return prepared clients and record kwargs."""
+    created = []
+
+    def _factory(**kwargs):
+        client = clients[len(created)]
+        created.append(kwargs)
+        client._kwargs = kwargs
+        return client
+
+    module._pointt_rest_client_module.PointTRestClient.side_effect = _factory
+    return created
+
+
+async def _rotate(client, access, refresh):
+    """Simulate the real client: refresh succeeded -> callback with new pair."""
+    await client._kwargs["token_update_callback"](access, refresh)
+
+
+@pytest.mark.asyncio
+async def test_flow_entry_uses_tokens_rotated_while_reading_device_info():
+    """401 during get_device_info rotates tokens; the entry must store the new pair."""
+    with _load_bosch_config_flow_runtime_module() as module:
+        handler = module.BoschFlowHandler()
+        handler.hass = object()
+
+        gateway_client = MagicMock()
+        gateway_client.get_gateways = AsyncMock(
+            return_value=[{"deviceId": "101426422", "deviceType": "rrc2"}]
+        )
+        ct200_client = MagicMock()
+
+        async def _device_info():
+            await _rotate(ct200_client, "rotated-access", "rotated-refresh")
+            return {"uuid": "uuid-ct200"}
+
+        ct200_client.get_device_info = AsyncMock(side_effect=_device_info)
+        _client_factory(module, [gateway_client, ct200_client])
+
+        with patch.object(
+            module._pointt_rest_client_module,
+            "exchange_code_for_tokens",
+            AsyncMock(return_value=("access-token", "refresh-token")),
+        ):
+            result = await handler.async_step_oauth_browser({"code": "raw-auth-code"})
+
+        assert result["type"] == "create_entry"
+        assert result["data"]["access_token"] == "rotated-access"
+        assert result["data"]["refresh_token"] == "rotated-refresh"
+
+
+@pytest.mark.asyncio
+async def test_flow_passes_tokens_rotated_during_gateway_listing_to_next_client():
+    """Rotation while listing gateways must reach the device-info client and the entry."""
+    with _load_bosch_config_flow_runtime_module() as module:
+        handler = module.BoschFlowHandler()
+        handler.hass = object()
+
+        gateway_client = MagicMock()
+
+        async def _gateways():
+            await _rotate(gateway_client, "rotated-access", "rotated-refresh")
+            return [{"deviceId": "101426422", "deviceType": "rrc2"}]
+
+        gateway_client.get_gateways = AsyncMock(side_effect=_gateways)
+        ct200_client = MagicMock()
+        ct200_client.get_device_info = AsyncMock(return_value={"uuid": "uuid-ct200"})
+        created = _client_factory(module, [gateway_client, ct200_client])
+
+        with patch.object(
+            module._pointt_rest_client_module,
+            "exchange_code_for_tokens",
+            AsyncMock(return_value=("access-token", "refresh-token")),
+        ):
+            result = await handler.async_step_oauth_browser({"code": "raw-auth-code"})
+
+        assert created[1]["access_token"] == "rotated-access"
+        assert created[1]["refresh_token"] == "rotated-refresh"
+        assert result["data"]["access_token"] == "rotated-access"
+        assert result["data"]["refresh_token"] == "rotated-refresh"
+
+
+@pytest.mark.asyncio
+async def test_reauth_stores_tokens_rotated_during_ownership_check():
+    """Rotation during the reauth ownership check must end up in the entry."""
+    with _load_bosch_config_flow_runtime_module() as module:
+        handler = module.BoschFlowHandler()
+        entry = SimpleNamespace(
+            data={"device_id": "101426422", "uuid": "uuid-ct200",
+                  "access_token": "old-access", "refresh_token": "old-refresh"}
+        )
+        handler.hass = SimpleNamespace(
+            config_entries=SimpleNamespace(async_get_entry=lambda entry_id: entry)
+        )
+        handler.context = {"entry_id": "entry-1"}
+        handler._code_verifier = "test-verifier"
+
+        gateway_client = MagicMock()
+
+        async def _gateways():
+            await _rotate(gateway_client, "rotated-access", "rotated-refresh")
+            return [{"deviceId": "101426422", "deviceType": "rrc2"}]
+
+        gateway_client.get_gateways = AsyncMock(side_effect=_gateways)
+        _client_factory(module, [gateway_client])
+
+        with patch.object(
+            module._pointt_rest_client_module,
+            "exchange_code_for_tokens",
+            AsyncMock(return_value=("new-access", "new-refresh")),
+        ):
+            result = await handler.async_step_reauth_confirm({"code": "raw-auth-code"})
+
+        assert result["reason"] == "reauth_successful"
+        assert entry.data["access_token"] == "rotated-access"
+        assert entry.data["refresh_token"] == "rotated-refresh"
+
+
+# ---------------------------------------------------------------------------
+# Review round 1 – Should A9: errors after a successful token POST
+# ---------------------------------------------------------------------------
+
+
+def _http_error(status):
+    import aiohttp
+
+    return aiohttp.ClientResponseError(
+        request_info=MagicMock(), history=(), status=status, message="error"
+    )
+
+
+def _connection_errors():
+    import asyncio
+
+    import aiohttp
+
+    return [
+        (aiohttp.ClientConnectionError("reset"), "network_error"),
+        (asyncio.TimeoutError(), "network_error"),
+        (_http_error(503), "service_unavailable"),
+        (_http_error(429), "service_unavailable"),
+    ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("error", "expected"), _connection_errors())
+async def test_setup_maps_errors_of_gateway_get_after_token_post(error, expected):
+    """Token exchange OK, the following GET fails -> connection/service error, not auth_failed."""
+    with _load_bosch_config_flow_runtime_module() as module:
+        handler = module.BoschFlowHandler()
+        handler.hass = object()
+        gateway_client = MagicMock()
+        gateway_client.get_gateways = AsyncMock(side_effect=error)
+        _client_factory(module, [gateway_client])
+
+        with patch.object(
+            module._pointt_rest_client_module,
+            "exchange_code_for_tokens",
+            AsyncMock(return_value=("access-token", "refresh-token")),
+        ):
+            result = await handler.async_step_oauth_browser({"code": "raw-auth-code"})
+
+        assert result["step_id"] == "oauth_browser"
+        assert result["errors"] == {"base": expected}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("error", "expected"), _connection_errors())
+async def test_setup_maps_errors_of_device_info_get_after_token_post(error, expected):
+    """Single gateway: errors while reading device info after the token POST."""
+    with _load_bosch_config_flow_runtime_module() as module:
+        handler = module.BoschFlowHandler()
+        handler.hass = object()
+        gateway_client = MagicMock()
+        gateway_client.get_gateways = AsyncMock(
+            return_value=[{"deviceId": "101426422", "deviceType": "rrc2"}]
+        )
+        ct200_client = MagicMock()
+        ct200_client.get_device_info = AsyncMock(side_effect=error)
+        _client_factory(module, [gateway_client, ct200_client])
+
+        with patch.object(
+            module._pointt_rest_client_module,
+            "exchange_code_for_tokens",
+            AsyncMock(return_value=("access-token", "refresh-token")),
+        ):
+            result = await handler.async_step_oauth_browser({"code": "raw-auth-code"})
+
+        assert result["step_id"] == "oauth_browser"
+        assert result["errors"] == {"base": expected}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("error", "expected"), _connection_errors())
+async def test_reauth_maps_errors_of_ownership_get_after_token_post(error, expected):
+    """Reauth: errors of the ownership GET are connection/service errors."""
+    with _load_bosch_config_flow_runtime_module() as module:
+        handler = module.BoschFlowHandler()
+        entry = SimpleNamespace(data={"device_id": "101426422"})
+        handler.hass = SimpleNamespace(
+            config_entries=SimpleNamespace(async_get_entry=lambda entry_id: entry)
+        )
+        handler.context = {"entry_id": "entry-1"}
+        gateway_client = MagicMock()
+        gateway_client.get_gateways = AsyncMock(side_effect=error)
+        _client_factory(module, [gateway_client])
+
+        with patch.object(
+            module._pointt_rest_client_module,
+            "exchange_code_for_tokens",
+            AsyncMock(return_value=("new-access", "new-refresh")),
+        ):
+            result = await handler.async_step_reauth_confirm({"code": "raw-auth-code"})
+
+        assert result["step_id"] == "reauth_confirm"
+        assert result["errors"] == {"base": expected}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("error", "expected"), _connection_errors())
+async def test_select_gateway_maps_errors_of_device_info_get(error, expected):
+    """Explicit gateway selection: network/5xx errors stay on the chooser."""
+    with _load_bosch_config_flow_runtime_module() as module:
+        handler = module.BoschFlowHandler()
+        handler.hass = object()
+        handler._pending_access_token = "access-token"
+        handler._pending_refresh_token = "refresh-token"
+        handler._pending_gateways = [{"deviceId": "101426422", "deviceType": "rrc2"}]
+        ct200_client = MagicMock()
+        ct200_client.get_device_info = AsyncMock(side_effect=error)
+        _client_factory(module, [ct200_client])
+
+        result = await handler.async_step_select_gateway({"device_id": "101426422"})
+
+        assert result["step_id"] == "select_gateway"
+        assert result["errors"] == {"base": expected}
+
+
+@pytest.mark.asyncio
+async def test_select_gateway_returns_to_login_when_token_is_revoked():
+    """A confirmed rejection while loading device info leads back to the sign-in step."""
+    with _load_bosch_config_flow_runtime_module() as module:
+        handler = module.BoschFlowHandler()
+        handler.hass = object()
+        handler._code_verifier = "old-verifier"
+        handler._pending_access_token = "access-token"
+        handler._pending_refresh_token = "refresh-token"
+        handler._pending_gateways = [{"deviceId": "101426422", "deviceType": "rrc2"}]
+        ct200_client = MagicMock()
+        ct200_client.get_device_info = AsyncMock(
+            side_effect=module.ConfigEntryAuthFailed("Refresh token rejected")
+        )
+        _client_factory(module, [ct200_client])
+
+        result = await handler.async_step_select_gateway({"device_id": "101426422"})
+
+        assert result["type"] == "form"
+        assert result["step_id"] == "oauth_browser"
+        assert result["errors"] == {"base": "auth_failed"}
+        assert handler._pending_access_token is None
+        assert handler._pending_refresh_token is None
+        assert handler._pending_gateways == []
