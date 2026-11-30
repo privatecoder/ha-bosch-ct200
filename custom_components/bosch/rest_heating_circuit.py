@@ -10,8 +10,46 @@ if TYPE_CHECKING:
 _LOGGER = logging.getLogger(__name__)
 
 
+def _as_float(data: dict[str, Any] | None) -> float | None:
+    """Return the payload value as float, or None if missing/unparseable.
+
+    Parsing is per field so one defective leaf cannot skip the others; the
+    previous (confirmed) value is kept in that case.
+    """
+    if not data or "value" not in data:
+        return None
+    try:
+        return float(data["value"])
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
 class RestHeatingCircuit:
     """Heating circuit wrapper for modeled CT200 resources."""
+
+    # Property name -> resource path suffix below /heatingCircuits/{hc_id}.
+    SOURCE_PATHS = {
+        "heat_curve_max": "heatCurveMax",
+        "heat_curve_min": "heatCurveMin",
+        "max_supply": "maxSupply",
+        "min_supply": "minSupply",
+        "supply_temp_setpoint": "supplyTemperatureSetpoint",
+        "min_outdoor_temp": "minOutdoorTemp",
+        "night_threshold": "nightThreshold",
+        "suwi_threshold": "suWiThreshold",
+        "room_influence": "roomInfluence",
+        "boost_mode": "boostMode",
+        "operating_season": "operatingSeason",
+        "night_switch_mode": "nightSwitchMode",
+        "suwi_switch_mode": "suWiSwitchMode",
+        "circuit_type": "type",
+        "control": "control",
+        "building_heatup": "buildingHeatup",
+        "setpoint_optimization": "setpointOptimization",
+        "boost_duration": "boostDuration",
+        "boost_temperature": "boostTemperature",
+        "boost_remaining_time": "boostRemainingTime",
+    }
 
     def __init__(
         self,
@@ -69,6 +107,11 @@ class RestHeatingCircuit:
         if self._gateway_wrapper is not None:
             return self._gateway_wrapper.get_cached_resource(path)
         return await self.client.get_resource(path)
+
+    def source_path(self, attribute: str) -> str | None:
+        """Return the PointT resource path backing a heating circuit property."""
+        suffix = self.SOURCE_PATHS.get(attribute)
+        return f"/heatingCircuits/{self.hc_id}/{suffix}" if suffix else None
 
     @property
     def id(self) -> str:
@@ -214,43 +257,52 @@ class RestHeatingCircuit:
         try:
             # Fetch heating curve settings
             heat_curve_max_data = await self._get_resource(f"/heatingCircuits/{self.hc_id}/heatCurveMax")
-            if heat_curve_max_data and "value" in heat_curve_max_data:
-                self._heat_curve_max = float(heat_curve_max_data["value"])
+            value = _as_float(heat_curve_max_data)
+            if value is not None:
+                self._heat_curve_max = value
 
             heat_curve_min_data = await self._get_resource(f"/heatingCircuits/{self.hc_id}/heatCurveMin")
-            if heat_curve_min_data and "value" in heat_curve_min_data:
-                self._heat_curve_min = float(heat_curve_min_data["value"])
+            value = _as_float(heat_curve_min_data)
+            if value is not None:
+                self._heat_curve_min = value
 
             # Fetch supply temperature settings
             max_supply_data = await self._get_resource(f"/heatingCircuits/{self.hc_id}/maxSupply")
-            if max_supply_data and "value" in max_supply_data:
-                self._max_supply = float(max_supply_data["value"])
+            value = _as_float(max_supply_data)
+            if value is not None:
+                self._max_supply = value
 
             min_supply_data = await self._get_resource(f"/heatingCircuits/{self.hc_id}/minSupply")
-            if min_supply_data and "value" in min_supply_data:
-                self._min_supply = float(min_supply_data["value"])
+            value = _as_float(min_supply_data)
+            if value is not None:
+                self._min_supply = value
 
             supply_setpoint_data = await self._get_resource(f"/heatingCircuits/{self.hc_id}/supplyTemperatureSetpoint")
-            if supply_setpoint_data and "value" in supply_setpoint_data:
-                self._supply_temp_setpoint = float(supply_setpoint_data["value"])
+            value = _as_float(supply_setpoint_data)
+            if value is not None:
+                self._supply_temp_setpoint = value
 
             # Fetch other temperature settings
             min_outdoor_data = await self._get_resource(f"/heatingCircuits/{self.hc_id}/minOutdoorTemp")
-            if min_outdoor_data and "value" in min_outdoor_data:
-                self._min_outdoor_temp = float(min_outdoor_data["value"])
+            value = _as_float(min_outdoor_data)
+            if value is not None:
+                self._min_outdoor_temp = value
 
             night_threshold_data = await self._get_resource(f"/heatingCircuits/{self.hc_id}/nightThreshold")
-            if night_threshold_data and "value" in night_threshold_data:
-                self._night_threshold = float(night_threshold_data["value"])
+            value = _as_float(night_threshold_data)
+            if value is not None:
+                self._night_threshold = value
 
             suwi_threshold_data = await self._get_resource(f"/heatingCircuits/{self.hc_id}/suWiThreshold")
-            if suwi_threshold_data and "value" in suwi_threshold_data:
-                self._suwi_threshold = float(suwi_threshold_data["value"])
+            value = _as_float(suwi_threshold_data)
+            if value is not None:
+                self._suwi_threshold = value
 
             # Fetch room influence
             room_influence_data = await self._get_resource(f"/heatingCircuits/{self.hc_id}/roomInfluence")
-            if room_influence_data and "value" in room_influence_data:
-                self._room_influence = float(room_influence_data["value"])
+            value = _as_float(room_influence_data)
+            if value is not None:
+                self._room_influence = value
 
             # Fetch mode settings
             boost_mode_data = await self._get_resource(f"/heatingCircuits/{self.hc_id}/boostMode")
@@ -288,16 +340,19 @@ class RestHeatingCircuit:
 
             # Fetch boost settings
             boost_duration_data = await self._get_resource(f"/heatingCircuits/{self.hc_id}/boostDuration")
-            if boost_duration_data and "value" in boost_duration_data:
-                self._boost_duration = float(boost_duration_data["value"])
+            value = _as_float(boost_duration_data)
+            if value is not None:
+                self._boost_duration = value
 
             boost_temp_data = await self._get_resource(f"/heatingCircuits/{self.hc_id}/boostTemperature")
-            if boost_temp_data and "value" in boost_temp_data:
-                self._boost_temperature = float(boost_temp_data["value"])
+            value = _as_float(boost_temp_data)
+            if value is not None:
+                self._boost_temperature = value
 
             boost_remaining_data = await self._get_resource(f"/heatingCircuits/{self.hc_id}/boostRemainingTime")
-            if boost_remaining_data and "value" in boost_remaining_data:
-                self._boost_remaining_time = float(boost_remaining_data["value"])
+            value = _as_float(boost_remaining_data)
+            if value is not None:
+                self._boost_remaining_time = value
 
             self._update_initialized = True
 

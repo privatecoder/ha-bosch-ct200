@@ -10,13 +10,13 @@ from homeassistant.components.sensor import (
 from homeassistant.const import UnitOfTemperature
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from ..bosch_entity import BoschEntity
+from ..bosch_entity import BoschCoordinatorEntity, BoschEntity, resolve_source_path
 from ..const import DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
 
 
-class RestDhwSensor(CoordinatorEntity, BoschEntity, SensorEntity):
+class RestDhwSensor(BoschCoordinatorEntity, BoschEntity, SensorEntity):
     """Representation of a REST DHW sensor."""
 
     # Sensor configuration mapping
@@ -91,6 +91,7 @@ class RestDhwSensor(CoordinatorEntity, BoschEntity, SensorEntity):
 
         # Generate unique ID
         self._attr_unique_id = f"{uuid}{dhw.id}_{sensor_type}"
+        self._source_path = resolve_source_path(dhw, sensor_type)
 
         BoschEntity.__init__(
             self, hass=hass, uuid=uuid, bosch_object=dhw, gateway=gateway

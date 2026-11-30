@@ -8,6 +8,7 @@ import homeassistant.helpers.device_registry as dr
 import voluptuous as vol
 from homeassistant.const import ATTR_DEVICE_ID
 from homeassistant.core import HomeAssistant, ServiceCall, ServiceResponse, SupportsResponse
+from homeassistant.exceptions import ServiceValidationError
 
 from .const import (
     COORDINATOR,
@@ -31,32 +32,51 @@ SERVICE_PUT_FLOAT_SCHEMA = SERVICE_GET_SCHEMA.extend(
 )
 
 
-def _resolve_entry_contexts(hass: HomeAssistant, device_ids: list[str]) -> list[dict]:
-    """Resolve Bosch runtime contexts for the targeted Home Assistant devices."""
+def _resolve_entry_contexts(
+    hass: HomeAssistant, device_ids: list[str], *, strict: bool = False
+) -> list[dict]:
+    """Resolve Bosch runtime contexts for the targeted Home Assistant devices.
+
+    With ``strict=True`` every explicit target must resolve to a loaded Bosch
+    CT200 entry; otherwise ServiceValidationError is raised before anything
+    is done, so a write is never applied to only part of the targets.
+    """
     registry = dr.async_get(hass)
     runtime_entries = hass.data.get(DOMAIN, {})
     resolved: list[dict] = []
     seen_entry_ids: set[str] = set()
+    invalid: list[str] = []
 
     for target in device_ids:
         device = registry.async_get(target)
         if device is None:
             _LOGGER.warning("Device '%s' not found in device registry", target)
+            invalid.append(target)
             continue
 
+        target_resolved = False
         for config_entry_id in device.config_entries:
             config_entry = hass.config_entries.async_get_entry(config_entry_id)
             if config_entry is None or config_entry.domain != DOMAIN:
                 continue
             if config_entry.entry_id in seen_entry_ids:
+                target_resolved = True
                 continue
 
             for context in runtime_entries.values():
                 if context.get(ENTRY_ID) == config_entry.entry_id:
                     resolved.append(context)
                     seen_entry_ids.add(config_entry.entry_id)
+                    target_resolved = True
                     break
 
+        if not target_resolved:
+            invalid.append(target)
+
+    if strict and invalid:
+        raise ServiceValidationError(
+            "Not a loaded Bosch CT200 device: " + ", ".join(invalid)
+        )
     return resolved
 
 
@@ -83,14 +103,24 @@ def async_register_services(hass: HomeAssistant, entry) -> None:
 
     async def async_handle_put(service_call: ServiceCall) -> None:
         """Write an arbitrary PointT resource path and refresh the model cache."""
-        contexts = _resolve_entry_contexts(hass, service_call.data[ATTR_DEVICE_ID])
+        # Resolve all targets first: an unknown/unloaded target fails the
+        # whole call before the first PUT (no partial writes).
+        contexts = _resolve_entry_contexts(
+            hass, service_call.data[ATTR_DEVICE_ID], strict=True
+        )
         path = service_call.data["path"]
         value = service_call.data[VALUE]
 
+        if not contexts:
+            raise ServiceValidationError(
+                "None of the targeted devices belongs to a loaded Bosch CT200 entry"
+            )
+
         for context in contexts:
             gateway = context[GATEWAY]
-            if await gateway.set_resource_value(path, value):
-                await context[COORDINATOR].async_request_refresh()
+            # Raises HomeAssistantError (path + reason) if the write fails.
+            await gateway.set_resource_value(path, value)
+            await context[COORDINATOR].async_request_refresh()
 
     if not hass.services.has_service(DOMAIN, SERVICE_UPDATE):
         hass.services.async_register(

@@ -5,14 +5,51 @@ import base64
 import logging
 from typing import TYPE_CHECKING, Any
 
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+
 if TYPE_CHECKING:
     from .pointt_rest_client import PointTRestClient
 
 _LOGGER = logging.getLogger(__name__)
 
 
+def _as_float(data: dict[str, Any] | None) -> float | None:
+    """Return the payload value as float, or None if missing/unparseable.
+
+    Parsing is per field so one defective leaf cannot skip the others; the
+    previous (confirmed) value is kept in that case.
+    """
+    if not data or "value" not in data:
+        return None
+    try:
+        return float(data["value"])
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
 class RestZone:
     """Zone wrapper for modeled CT200 resources."""
+
+    # Property name -> resource path suffix below /zones/{zone_id}. Used to
+    # derive entity availability from the freshness of the source path.
+    SOURCE_PATHS = {
+        "current_temp": "temperatureActual",
+        "current_temperature": "temperatureActual",
+        "target_temperature": "temperatureHeatingSetpoint",
+        "hvac_mode": "userMode",
+        "ha_mode": "userMode",
+        "hvac_action": "status",
+        "valve_position": "actualValvePosition",
+        "next_setpoint_temp": "nextSetpoint",
+        "time_to_next_setpoint": "timeToNextSetpoint",
+        "optimum_start_active": "optimumStartState",
+        "optimum_start_heatup_rate": "optimumStartHeatupRate",
+        "window_detection_enabled": "openWindowDetection/enabled",
+        "window_open": "openWindowDetection/status",
+        "manual_temp_heating": "manualTemperatureHeating",
+        "clock_program": "clockProgram",
+        "clock_override_temp": "clockOverride/temperatureHeating",
+    }
 
     def __init__(
         self,
@@ -66,6 +103,11 @@ class RestZone:
         if self._gateway_wrapper is not None:
             return self._gateway_wrapper.get_cached_resource(path)
         return await self.client.get_resource(path)
+
+    def source_path(self, attribute: str) -> str | None:
+        """Return the PointT resource path backing a zone property."""
+        suffix = self.SOURCE_PATHS.get(attribute)
+        return f"/zones/{self.zone_id}/{suffix}" if suffix else None
 
     @property
     def id(self) -> str:
@@ -258,13 +300,15 @@ class RestZone:
             name_data = await self._get_resource(f"/zones/{self.zone_id}/name")
 
             # Parse temperature values
-            if current_temp_data and "value" in current_temp_data:
-                self._current_temp = float(current_temp_data["value"])
+            value = _as_float(current_temp_data)
+            if value is not None:
+                self._current_temp = value
             else:
                 _LOGGER.debug("No current temperature data for %s", self.zone_id)
 
-            if target_temp_data and "value" in target_temp_data:
-                self._target_temp = float(target_temp_data["value"])
+            value = _as_float(target_temp_data)
+            if value is not None:
+                self._target_temp = value
             else:
                 _LOGGER.debug("No target temperature data for %s", self.zone_id)
 
@@ -281,8 +325,14 @@ class RestZone:
             # Parse user mode and map to HA HVAC mode
             if user_mode_data and "value" in user_mode_data:
                 mode_value = user_mode_data["value"]
-                self._hvac_mode = self._map_mode_to_ha(mode_value)
-                _LOGGER.debug("Zone %s mode: %s -> %s", self.zone_id, mode_value, self._hvac_mode)
+                ha_mode = self._map_mode_to_ha(mode_value)
+                if ha_mode is not None:
+                    self._hvac_mode = ha_mode
+                    _LOGGER.debug("Zone %s mode: %s -> %s", self.zone_id, mode_value, ha_mode)
+                else:
+                    _LOGGER.warning(
+                        "Ignoring unsupported zone mode %r for %s", mode_value, self.zone_id
+                    )
 
             # Parse status for HVAC action
             if status_data and "value" in status_data:
@@ -291,24 +341,28 @@ class RestZone:
 
             # Fetch additional sensor data
             valve_data = await self._get_resource(f"/zones/{self.zone_id}/actualValvePosition")
-            if valve_data and "value" in valve_data:
-                self._valve_position = float(valve_data["value"])
+            value = _as_float(valve_data)
+            if value is not None:
+                self._valve_position = value
 
             next_setpoint_data = await self._get_resource(f"/zones/{self.zone_id}/nextSetpoint")
-            if next_setpoint_data and "value" in next_setpoint_data:
-                self._next_setpoint = float(next_setpoint_data["value"])
+            value = _as_float(next_setpoint_data)
+            if value is not None:
+                self._next_setpoint = value
 
             time_to_next_data = await self._get_resource(f"/zones/{self.zone_id}/timeToNextSetpoint")
-            if time_to_next_data and "value" in time_to_next_data:
-                self._time_to_next_setpoint = float(time_to_next_data["value"])
+            value = _as_float(time_to_next_data)
+            if value is not None:
+                self._time_to_next_setpoint = value
 
             optimum_start_data = await self._get_resource(f"/zones/{self.zone_id}/optimumStartState")
             if optimum_start_data and "value" in optimum_start_data:
                 self._optimum_start_state = optimum_start_data["value"]
 
             heatup_rate_data = await self._get_resource(f"/zones/{self.zone_id}/optimumStartHeatupRate")
-            if heatup_rate_data and "value" in heatup_rate_data:
-                self._optimum_start_heatup_rate = float(heatup_rate_data["value"])
+            value = _as_float(heatup_rate_data)
+            if value is not None:
+                self._optimum_start_heatup_rate = value
 
             # Window detection has sub-resources
             try:
@@ -328,18 +382,21 @@ class RestZone:
 
             # Fetch control/number entity values
             manual_temp_data = await self._get_resource(f"/zones/{self.zone_id}/manualTemperatureHeating")
-            if manual_temp_data and "value" in manual_temp_data:
-                self._manual_temp_heating = float(manual_temp_data["value"])
+            value = _as_float(manual_temp_data)
+            if value is not None:
+                self._manual_temp_heating = value
 
             clock_program_data = await self._get_resource(f"/zones/{self.zone_id}/clockProgram")
-            if clock_program_data and "value" in clock_program_data:
-                self._clock_program = float(clock_program_data["value"])
+            value = _as_float(clock_program_data)
+            if value is not None:
+                self._clock_program = value
 
             clock_override_data = await self._get_resource(
                 f"/zones/{self.zone_id}/clockOverride/temperatureHeating"
             )
-            if clock_override_data and "value" in clock_override_data:
-                self._clock_override_temp = float(clock_override_data["value"])
+            value = _as_float(clock_override_data)
+            if value is not None:
+                self._clock_override_temp = value
 
             # Mark as initialized after successful update
             self._update_initialized = True
@@ -364,14 +421,18 @@ class RestZone:
             mode_value: Mode value from API (e.g., "manual", "automatic", "off")
 
         Returns:
-            HA HVAC mode: "heat", "auto", or "off"
+            HA HVAC mode: "heat", "auto", "off", or None if unsupported
         """
         mode_map = {
             "manual": "heat",
             "automatic": "auto",
             "off": "off",
         }
-        return mode_map.get(mode_value.lower(), "heat")
+        # No fallback: an unknown or wrongly typed mode must not be reported
+        # as "heat". None means "keep the last confirmed mode".
+        if not isinstance(mode_value, str):
+            return None
+        return mode_map.get(mode_value.lower())
 
     def _map_status_to_action(self, status_value: str) -> str:
         """Map PointT API status to HA HVAC action.
@@ -382,68 +443,65 @@ class RestZone:
         Returns:
             HA HVAC action: "heating", "idle", or "off"
         """
-        if status_value and "heat" in status_value.lower():
+        status_text = str(status_value).lower() if status_value is not None else ""
+        if "heat" in status_text:
             return "heating"
-        elif status_value and "idle" in status_value.lower():
+        elif "idle" in status_text:
             return "idle"
         return "idle"
 
+    async def _write(self, path: str, value: Any) -> None:
+        """Write a zone resource; raise HomeAssistantError if it fails.
+
+        The gateway wrapper maps HTTP/transient/auth failures to
+        HomeAssistantError. The direct-client fallback is only used without a
+        wrapper (tests/tools) and treats a falsy result as failure.
+        """
+        if self._gateway_wrapper is not None:
+            await self._gateway_wrapper.set_resource_value(path, value)
+            return
+        if not await self.client.set_resource(path, value):
+            raise HomeAssistantError(f"Writing {path} failed: rejected by Bosch cloud")
+
     async def set_temperature(self, temperature: float) -> bool:
-        """Set target temperature."""
-        try:
-            if not (self.min_temp <= temperature <= self.max_temp):
-                _LOGGER.error(
-                    "Temperature %s out of range [%s, %s]",
-                    temperature,
-                    self.min_temp,
-                    self.max_temp,
-                )
-                return False
+        """Set target temperature.
 
-            path = f"/zones/{self.zone_id}/temperatureHeatingSetpoint"
-            if self._gateway_wrapper is not None:
-                result = await self._gateway_wrapper.set_resource_value(path, temperature)
-            else:
-                result = await self.client.set_resource(path, temperature)
+        Raises:
+            ServiceValidationError: temperature outside the allowed range
+            HomeAssistantError: the write failed; the confirmed target stays
+        """
+        if temperature is None or not (self.min_temp <= temperature <= self.max_temp):
+            raise ServiceValidationError(
+                f"Temperature {temperature} is outside the allowed range "
+                f"{self.min_temp}-{self.max_temp} °C for zone {self.zone_id}"
+            )
 
-            if result:
-                # Update cached value
-                self._target_temp = temperature
-                _LOGGER.info("Set temperature for %s to %s", self.zone_id, temperature)
-                return True
-
-            return False
-
-        except Exception as err:  # pylint: disable=broad-except
-            _LOGGER.error("Error setting temperature for %s: %s", self.zone_id, err)
-            return False
+        await self._write(f"/zones/{self.zone_id}/temperatureHeatingSetpoint", temperature)
+        # Bosch accepted the value; the next poll confirms it.
+        self._target_temp = temperature
+        _LOGGER.info("Set temperature for %s to %s", self.zone_id, temperature)
+        return True
 
     async def set_ha_mode(self, mode: str) -> bool:
-        """Set HVAC mode."""
-        try:
-            mode_map = {
-                "heat": "manual",
-                "auto": "automatic",
-                "off": "off",
-            }
-            api_mode = mode_map.get(mode)
-            if api_mode is None:
-                _LOGGER.error("Unsupported HVAC mode for %s: %s", self.zone_id, mode)
-                return False
+        """Set HVAC mode.
 
-            path = f"/zones/{self.zone_id}/userMode"
-            if self._gateway_wrapper is not None:
-                result = await self._gateway_wrapper.set_resource_value(path, api_mode)
-            else:
-                result = await self.client.set_resource(path, api_mode)
+        Raises:
+            ServiceValidationError: unsupported mode
+            HomeAssistantError: the write failed; the confirmed mode stays
+        """
+        mode_map = {
+            "heat": "manual",
+            "auto": "automatic",
+            "off": "off",
+        }
+        api_mode = mode_map.get(mode)
+        if api_mode is None:
+            raise ServiceValidationError(
+                f"Unsupported HVAC mode '{mode}' for zone {self.zone_id}; "
+                f"supported: {', '.join(mode_map)}"
+            )
 
-            if result:
-                self._hvac_mode = mode
-                _LOGGER.info("Set HVAC mode for %s to %s", self.zone_id, mode)
-                return True
-
-            return False
-
-        except Exception as err:  # pylint: disable=broad-except
-            _LOGGER.error("Error setting mode for %s: %s", self.zone_id, err)
-            return False
+        await self._write(f"/zones/{self.zone_id}/userMode", api_mode)
+        self._hvac_mode = mode
+        _LOGGER.info("Set HVAC mode for %s to %s", self.zone_id, mode)
+        return True

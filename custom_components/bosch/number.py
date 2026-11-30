@@ -6,9 +6,10 @@ import logging
 
 from homeassistant.components.number import NumberEntity
 from homeassistant.components.number.const import NumberMode
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .bosch_entity import BoschEntity
+from .bosch_entity import BoschCoordinatorEntity, BoschEntity, resolve_source_path
 from .const import (
     COORDINATOR,
     DOMAIN,
@@ -18,6 +19,16 @@ from .const import (
 )
 
 _LOGGER = logging.getLogger(__name__)
+
+
+def _validate_range(entity: NumberEntity, value: float) -> None:
+    """Reject values outside the entity's min/max before writing."""
+    minimum = entity.native_min_value
+    maximum = entity.native_max_value
+    if value is None or not (minimum <= value <= maximum):
+        raise ServiceValidationError(
+            f"{value} is outside the allowed range {minimum}-{maximum} for {entity.name}"
+        )
 
 
 async def async_setup_entry(hass, config_entry, async_add_entities):
@@ -206,7 +217,7 @@ async def async_setup_entry(hass, config_entry, async_add_entities):
     return True
 
 
-class RestZoneNumber(CoordinatorEntity, BoschEntity, NumberEntity):
+class RestZoneNumber(BoschCoordinatorEntity, BoschEntity, NumberEntity):
     """REST zone number control entity."""
     _attr_mode: NumberMode = NumberMode.BOX
 
@@ -245,6 +256,7 @@ class RestZoneNumber(CoordinatorEntity, BoschEntity, NumberEntity):
 
         # Generate unique ID
         self._attr_unique_id = f"{uuid}{zone.id}_{number_type}"
+        self._source_path = resolve_source_path(zone, number_type)
 
         BoschEntity.__init__(
             self, hass=hass, uuid=uuid, bosch_object=zone, gateway=gateway
@@ -275,32 +287,22 @@ class RestZoneNumber(CoordinatorEntity, BoschEntity, NumberEntity):
         return float(value) if value is not None else None
 
     async def async_set_native_value(self, value: float) -> None:
-        """Set new value via API."""
-        try:
-            # Get API path template and fill in zone_id
-            path_template = self.API_PATHS.get(self._number_type)
-            if not path_template:
-                _LOGGER.error("Unknown number type: %s", self._number_type)
-                return
+        """Set new value via API; failures raise HomeAssistantError."""
+        path_template = self.API_PATHS.get(self._number_type)
+        if not path_template:
+            raise HomeAssistantError(f"Unknown number type: {self._number_type}")
+        _validate_range(self, value)
+        path = path_template.format(zone_id=self._zone.zone_id)
 
-            path = path_template.format(zone_id=self._zone.zone_id)
+        await self._gateway.set_resource_value(path, value)
 
-            # Set value via API
-            result = await self._zone.client.set_resource(path, value)
-
-            if result:
-                # Update local state
-                setattr(self._zone, f"_{self._number_type}", value)
-                await self.coordinator.async_request_refresh()
-                _LOGGER.info("Set %s for %s to %s", self._number_type, self._zone.zone_id, value)
-            else:
-                _LOGGER.error("Failed to set %s for %s", self._number_type, self._zone.zone_id)
-
-        except Exception as err:
-            _LOGGER.error("Error setting %s for %s: %s", self._number_type, self._zone.zone_id, err)
+        # Bosch accepted the write; the refresh below confirms it.
+        setattr(self._zone, f"_{self._number_type}", value)
+        _LOGGER.info("Set %s for %s to %s", self._number_type, self._zone.zone_id, value)
+        await self.coordinator.async_request_refresh()
 
 
-class RestHeatingCircuitNumber(CoordinatorEntity, BoschEntity, NumberEntity):
+class RestHeatingCircuitNumber(BoschCoordinatorEntity, BoschEntity, NumberEntity):
     """REST heating circuit number control entity."""
     _attr_mode: NumberMode = NumberMode.BOX
 
@@ -342,6 +344,7 @@ class RestHeatingCircuitNumber(CoordinatorEntity, BoschEntity, NumberEntity):
 
         # Generate unique ID
         self._attr_unique_id = f"{uuid}{hc.id}_{number_type}"
+        self._source_path = resolve_source_path(hc, number_type)
 
         BoschEntity.__init__(
             self, hass=hass, uuid=uuid, bosch_object=hc, gateway=gateway
@@ -372,32 +375,21 @@ class RestHeatingCircuitNumber(CoordinatorEntity, BoschEntity, NumberEntity):
         return float(value) if value is not None else None
 
     async def async_set_native_value(self, value: float) -> None:
-        """Set new value via API."""
-        try:
-            # Get API path template and fill in hc_id
-            path_template = self.API_PATHS.get(self._number_type)
-            if not path_template:
-                _LOGGER.error("Unknown number type: %s", self._number_type)
-                return
+        """Set new value via API; failures raise HomeAssistantError."""
+        path_template = self.API_PATHS.get(self._number_type)
+        if not path_template:
+            raise HomeAssistantError(f"Unknown number type: {self._number_type}")
+        _validate_range(self, value)
+        path = path_template.format(hc_id=self._hc.hc_id)
 
-            path = path_template.format(hc_id=self._hc.hc_id)
+        await self._gateway.set_resource_value(path, value)
 
-            # Set value via API
-            result = await self._hc.client.set_resource(path, value)
-
-            if result:
-                # Update local state
-                setattr(self._hc, f"_{self._number_type}", value)
-                await self.coordinator.async_request_refresh()
-                _LOGGER.info("Set %s for %s to %s", self._number_type, self._hc.hc_id, value)
-            else:
-                _LOGGER.error("Failed to set %s for %s", self._number_type, self._hc.hc_id)
-
-        except Exception as err:
-            _LOGGER.error("Error setting %s for %s: %s", self._number_type, self._hc.hc_id, err)
+        setattr(self._hc, f"_{self._number_type}", value)
+        _LOGGER.info("Set %s for %s to %s", self._number_type, self._hc.hc_id, value)
+        await self.coordinator.async_request_refresh()
 
 
-class RestSystemNumber(CoordinatorEntity, BoschEntity, NumberEntity):
+class RestSystemNumber(BoschCoordinatorEntity, BoschEntity, NumberEntity):
     """REST system number control entity."""
     _attr_mode: NumberMode = NumberMode.BOX
 
@@ -437,6 +429,7 @@ class RestSystemNumber(CoordinatorEntity, BoschEntity, NumberEntity):
 
         # Generate unique ID
         self._attr_unique_id = f"{uuid}_system_{number_type}"
+        self._source_path = self.API_PATHS.get(number_type)
 
         # Use gateway wrapper as bosch_object
         BoschEntity.__init__(
@@ -463,28 +456,19 @@ class RestSystemNumber(CoordinatorEntity, BoschEntity, NumberEntity):
         return self._value
 
     async def async_set_native_value(self, value: float) -> None:
-        """Set new value via API."""
-        try:
-            # Get API path
-            path = self.API_PATHS.get(self._number_type)
-            if not path:
-                _LOGGER.error("Unknown number type: %s", self._number_type)
-                return
+        """Set new value via API; failures raise HomeAssistantError."""
+        path = self.API_PATHS.get(self._number_type)
+        if not path:
+            raise HomeAssistantError(f"Unknown number type: {self._number_type}")
+        _validate_range(self, value)
 
-            # Set value via API
-            if hasattr(self._gateway_wrapper, 'client'):
-                result = await self._gateway_wrapper.set_resource_value(path, value)
+        await self._gateway_wrapper.set_resource_value(path, value)
 
-                if result:
-                    # Update local state (will be confirmed by next poll)
-                    self._value = value
-                    await self.coordinator.async_request_refresh()
-                    _LOGGER.info("Set system %s to %s", self._number_type, value)
-                else:
-                    _LOGGER.error("Failed to set system %s", self._number_type)
+        # Update local state (will be confirmed by next poll)
+        self._value = value
+        _LOGGER.info("Set system %s to %s", self._number_type, value)
+        await self.coordinator.async_request_refresh()
 
-        except Exception as err:
-            _LOGGER.error("Error setting system %s: %s", self._number_type, err)
 
     def _handle_coordinator_update(self):
         """Handle updated data from the coordinator."""
@@ -501,7 +485,7 @@ class RestSystemNumber(CoordinatorEntity, BoschEntity, NumberEntity):
         self.async_write_ha_state()
 
 
-class RestDhwNumber(CoordinatorEntity, BoschEntity, NumberEntity):
+class RestDhwNumber(BoschCoordinatorEntity, BoschEntity, NumberEntity):
     """REST DHW number control entity."""
     _attr_mode: NumberMode = NumberMode.BOX
 
@@ -540,6 +524,7 @@ class RestDhwNumber(CoordinatorEntity, BoschEntity, NumberEntity):
 
         # Generate unique ID
         self._attr_unique_id = f"{uuid}{dhw.id}_{number_type}"
+        self._source_path = resolve_source_path(dhw, number_type)
 
         BoschEntity.__init__(
             self, hass=hass, uuid=uuid, bosch_object=dhw, gateway=gateway
@@ -570,26 +555,15 @@ class RestDhwNumber(CoordinatorEntity, BoschEntity, NumberEntity):
         return float(value) if value is not None else None
 
     async def async_set_native_value(self, value: float) -> None:
-        """Set new value via API."""
-        try:
-            # Get API path template and fill in dhw_id
-            path_template = self.API_PATHS.get(self._number_type)
-            if not path_template:
-                _LOGGER.error("Unknown number type: %s", self._number_type)
-                return
+        """Set new value via API; failures raise HomeAssistantError."""
+        path_template = self.API_PATHS.get(self._number_type)
+        if not path_template:
+            raise HomeAssistantError(f"Unknown number type: {self._number_type}")
+        _validate_range(self, value)
+        path = path_template.format(dhw_id=self._dhw.dhw_id)
 
-            path = path_template.format(dhw_id=self._dhw.dhw_id)
+        await self._gateway.set_resource_value(path, value)
 
-            # Set value via API
-            result = await self._dhw.client.set_resource(path, value)
-
-            if result:
-                # Update local state
-                setattr(self._dhw, f"_{self._number_type}", value)
-                await self.coordinator.async_request_refresh()
-                _LOGGER.info("Set %s for %s to %s", self._number_type, self._dhw.dhw_id, value)
-            else:
-                _LOGGER.error("Failed to set %s for %s", self._number_type, self._dhw.dhw_id)
-
-        except Exception as err:
-            _LOGGER.error("Error setting %s for %s: %s", self._number_type, self._dhw.dhw_id, err)
+        setattr(self._dhw, f"_{self._number_type}", value)
+        _LOGGER.info("Set %s for %s to %s", self._number_type, self._dhw.dhw_id, value)
+        await self.coordinator.async_request_refresh()

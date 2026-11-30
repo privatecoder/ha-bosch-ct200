@@ -4,9 +4,10 @@ from __future__ import annotations
 import logging
 
 from homeassistant.components.select import SelectEntity
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .bosch_entity import BoschEntity
+from .bosch_entity import BoschCoordinatorEntity, BoschEntity, resolve_source_path
 from .const import (
     COORDINATOR,
     DOMAIN,
@@ -16,6 +17,15 @@ from .const import (
 )
 
 _LOGGER = logging.getLogger(__name__)
+
+
+def _validate_option(entity: SelectEntity, option: str) -> None:
+    """Reject options that are not offered by the entity."""
+    if option not in entity.options:
+        raise ServiceValidationError(
+            f"'{option}' is not a valid option for {entity.name}; "
+            f"allowed: {', '.join(entity.options)}"
+        )
 
 
 async def async_setup_entry(hass, config_entry, async_add_entities):
@@ -79,7 +89,7 @@ async def async_setup_entry(hass, config_entry, async_add_entities):
     return True
 
 
-class RestHeatingCircuitSelect(CoordinatorEntity, BoschEntity, SelectEntity):
+class RestHeatingCircuitSelect(BoschCoordinatorEntity, BoschEntity, SelectEntity):
     """REST heating circuit select control entity."""
 
     # API endpoint mapping for each select type
@@ -128,6 +138,7 @@ class RestHeatingCircuitSelect(CoordinatorEntity, BoschEntity, SelectEntity):
 
         # Generate unique ID
         self._attr_unique_id = f"{uuid}{hc.id}_{select_type}"
+        self._source_path = resolve_source_path(hc, select_type)
 
         BoschEntity.__init__(
             self, hass=hass, uuid=uuid, bosch_object=hc, gateway=gateway
@@ -170,37 +181,28 @@ class RestHeatingCircuitSelect(CoordinatorEntity, BoschEntity, SelectEntity):
         return self._attr_options
 
     async def async_select_option(self, option: str) -> None:
-        """Set new option via API."""
-        try:
-            # Get API path template and fill in hc_id
-            path_template = self.API_PATHS.get(self._select_type)
-            if not path_template:
-                _LOGGER.error("Unknown select type: %s", self._select_type)
-                return
+        """Set new option via API; failures raise HomeAssistantError."""
+        path_template = self.API_PATHS.get(self._select_type)
+        if not path_template:
+            raise HomeAssistantError(f"Unknown select type: {self._select_type}")
+        _validate_option(self, option)
+        path = path_template.format(hc_id=self._hc.hc_id)
 
-            path = path_template.format(hc_id=self._hc.hc_id)
+        # Convert option string to numeric value if needed
+        if self._select_type == "room_influence":
+            api_value = self.ROOM_INFLUENCE_MAP[option]
+        else:
+            api_value = option
 
-            # Convert option string to numeric value if needed
-            if self._select_type == "room_influence":
-                api_value = self.ROOM_INFLUENCE_MAP.get(option, 0)
-            else:
-                api_value = option
+        await self._gateway.set_resource_value(path, api_value)
 
-            # Set value via API
-            result = await self._hc.client.set_resource(path, api_value)
+        # Bosch accepted the write; the refresh below confirms it.
+        setattr(self._hc, f"_{self._select_type}", api_value)
+        _LOGGER.info("Set %s for %s to %s (%s)", self._select_type, self._hc.hc_id, option, api_value)
+        await self.coordinator.async_request_refresh()
 
-            if result:
-                # Update local state
-                setattr(self._hc, f"_{self._select_type}", api_value)
-                await self.coordinator.async_request_refresh()
-                _LOGGER.info("Set %s for %s to %s (%s)", self._select_type, self._hc.hc_id, option, api_value)
-            else:
-                _LOGGER.error("Failed to set %s for %s", self._select_type, self._hc.hc_id)
 
-        except Exception as err:
-            _LOGGER.error("Error setting %s for %s: %s", self._select_type, self._hc.hc_id, err)
-
-class RestSystemSelect(CoordinatorEntity, BoschEntity, SelectEntity):
+class RestSystemSelect(BoschCoordinatorEntity, BoschEntity, SelectEntity):
     """REST system select entity."""
 
     # API endpoint mapping for each select type
@@ -231,6 +233,7 @@ class RestSystemSelect(CoordinatorEntity, BoschEntity, SelectEntity):
 
         # Generate unique ID
         self._attr_unique_id = f"{uuid}_system_{select_type}"
+        self._source_path = self.API_PATHS.get(select_type)
 
         # Use gateway wrapper as bosch_object
         BoschEntity.__init__(
@@ -262,28 +265,18 @@ class RestSystemSelect(CoordinatorEntity, BoschEntity, SelectEntity):
         return self._attr_options
 
     async def async_select_option(self, option: str) -> None:
-        """Set new option via API."""
-        try:
-            # Get API path
-            path = self.API_PATHS.get(self._select_type)
-            if not path:
-                _LOGGER.error("Unknown select type: %s", self._select_type)
-                return
+        """Set new option via API; failures raise HomeAssistantError."""
+        path = self.API_PATHS.get(self._select_type)
+        if not path:
+            raise HomeAssistantError(f"Unknown select type: {self._select_type}")
+        _validate_option(self, option)
 
-            # Set value via API
-            if hasattr(self._gateway_wrapper, 'client'):
-                result = await self._gateway_wrapper.set_resource_value(path, option)
+        await self._gateway_wrapper.set_resource_value(path, option)
 
-                if result:
-                    # Update local state (will be confirmed by next poll)
-                    self._value = option
-                    await self.coordinator.async_request_refresh()
-                    _LOGGER.info("Set system %s to %s", self._select_type, option)
-                else:
-                    _LOGGER.error("Failed to set system %s", self._select_type)
-
-        except Exception as err:
-            _LOGGER.error("Error setting system %s: %s", self._select_type, err)
+        # Update local state (will be confirmed by next poll)
+        self._value = option
+        _LOGGER.info("Set system %s to %s", self._select_type, option)
+        await self.coordinator.async_request_refresh()
 
     def _handle_coordinator_update(self):
         """Handle updated data from the coordinator."""
