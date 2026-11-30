@@ -291,7 +291,7 @@ async def test_heat_source_model_parses_live_values():
     assert hs.burner_starts == 55300 and isinstance(hs.burner_starts, int)
     assert hs.status_code == 204 and isinstance(hs.status_code, int)
     assert hs.status_description == "Standby, boiler temperature above setpoint"
-    assert hs.display_code is None
+    assert hs.display_code == "none"  # A15: "" = display cleared
     assert hs.blocking_error is False and hs.locking_error is False and hs.maintenance_request is False
     assert hs.active_notifications == 0 and hs.notifications == []
     assert hs.anti_cycle_time == 15.0
@@ -421,7 +421,7 @@ async def test_sensor_platform_adds_heat_source_sensors_with_metadata():
     assert sensors["status_code"].extra_state_attributes == {
         "description": "Standby, boiler temperature above setpoint"
     }
-    assert sensors["display_code"].native_value is None
+    assert sensors["display_code"].native_value == "none"  # A15
     assert sensors["active_notifications"].native_value == 0
     assert sensors["active_notifications"].extra_state_attributes == {"notifications": []}
     assert sensors["burner_mode"].native_value == "off"
@@ -564,7 +564,7 @@ async def test_invalid_flame_and_display_never_refresh_or_change_state():
     await wrapper.update()
     assert flame.available and flame.is_on is False
     assert mode.available and mode.native_value == "off"
-    assert display.available and display.native_value is None
+    assert display.available and display.native_value == "none"  # A15
 
 
 # ---------------------------------------------------------------------------
@@ -713,3 +713,73 @@ async def test_fallback_also_applies_to_403_blocks_arriving_in_the_same_cycle():
     assert fast_paths <= wrapper.bulk_blacklist
     assert ZONE_NEXT_SETPOINT in _requested(state)
     assert not (_requested(state) & {HC_CURVE_MAX, ANTI_CYCLE})  # stopped after the first valid answer
+
+
+# ---------------------------------------------------------------------------
+# A15: empty display code is shown as "none" (translated), not as unknown
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_display_code_states():
+    """"" -> "none", real codes unchanged, never received -> None (unavailable)."""
+    values = dict(LIVE_VALUES)
+    del values[DISPLAY]
+    wrapper, state, clock = await _wrapper(values)
+    await wrapper.update()
+    sensors = {
+        e.entity_description.key: e
+        for e in await _setup_platform(sensor_platform, wrapper, _coordinator())
+        if isinstance(e, BoschHeatSourceSensor)
+    }
+    display = sensors["display_code"]
+    hs = wrapper.heat_sources[0]
+
+    # Never received: no value, unavailable (A8 freshness unchanged).
+    assert hs.display_code is None
+    assert display.native_value is None
+    assert display.available is False
+
+    state["values"][DISPLAY] = ""
+    clock.advance(60)
+    await wrapper.update()
+    assert display.native_value == "none"
+    assert display.available is True
+
+    state["values"][DISPLAY] = "EA"
+    clock.advance(60)
+    await wrapper.update()
+    assert display.native_value == "EA"
+
+    state["values"][DISPLAY] = ""
+    clock.advance(60)
+    await wrapper.update()
+    assert display.native_value == "none"
+
+    # Invalid follow-up values neither change the state nor refresh it.
+    state["values"][DISPLAY] = 0
+    clock.advance(STALE_AFTER.total_seconds() + 1)
+    await wrapper.update()
+    assert display.available is False
+    assert display.native_value == "none"
+
+
+@pytest.mark.parametrize(
+    ("filename", "text"),
+    [("strings.json", "No code"), ("translations/en.json", "No code"), ("translations/de.json", "Kein Code")],
+)
+def test_display_code_none_state_translation(filename, text):
+    path = Path(__file__).parent.parent / "custom_components" / "bosch" / filename
+    entity = json.loads(path.read_text())["entity"]
+    assert entity["sensor"]["display_code"]["state"]["none"] == text
+    assert entity["sensor"]["display_code"]["name"]  # name unchanged/present
+
+
+def test_display_code_entity_metadata_unchanged():
+    from custom_components.bosch.sensor.heat_source_sensor import HEAT_SOURCE_SENSORS
+
+    description = next(d for d in HEAT_SOURCE_SENSORS if d.key == "display_code")
+    assert description.device_class is None
+    assert description.state_class is None
+    assert description.native_unit_of_measurement is None
+    assert description.entity_category == EntityCategory.DIAGNOSTIC
