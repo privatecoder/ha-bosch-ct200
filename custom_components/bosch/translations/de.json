@@ -40,5 +40,62 @@
       "reauth_successful": "Re-authentication was successful.",
       "reauth_unknown_entry": "Could not find the original Bosch CT200 entry to re-authenticate."
     }
+  },
+  "entity": {
+    "sensor": {
+      "supply_temperature": {
+        "name": "Vorlauftemperatur"
+      },
+      "return_temperature": {
+        "name": "Rücklauftemperatur"
+      },
+      "temperature_spread": {
+        "name": "Spreizung Vorlauf/Rücklauf"
+      },
+      "burner_modulation": {
+        "name": "Brennermodulation"
+      },
+      "pump_modulation": {
+        "name": "Pumpenmodulation"
+      },
+      "burner_mode": {
+        "name": "Brennerbetrieb",
+        "state": {
+          "off": "Aus",
+          "ch": "Heizung",
+          "dhw": "Warmwasser",
+          "unknown": "Unbekannt"
+        }
+      },
+      "burner_starts": {
+        "name": "Brennerstarts"
+      },
+      "status_code": {
+        "name": "Statuscode"
+      },
+      "display_code": {
+        "name": "Displaycode"
+      },
+      "active_notifications": {
+        "name": "Aktive Meldungen"
+      },
+      "anti_cycle_time": {
+        "name": "Taktsperre"
+      }
+    },
+    "binary_sensor": {
+      "flame": {
+        "name": "Flamme"
+      },
+      "blocking_error": {
+        "name": "Blockierender Fehler"
+      },
+      "locking_error": {
+        "name": "Verriegelnder Fehler"
+      },
+      "maintenance_request": {
+        "name": "Wartungsanforderung"
+      }
+    }
   }
 }
