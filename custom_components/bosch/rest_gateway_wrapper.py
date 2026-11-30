@@ -12,9 +12,10 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
 from homeassistant.helpers.update_coordinator import UpdateFailed
 
-from .const import DEVICE_ID, STALE_AFTER, UUID
+from .const import DEVICE_ID, SCAN_INTERVAL, SLOW_SCAN_INTERVAL, STALE_AFTER, UUID
 from .exceptions import PointTTransientError
 from .rest_dhw_circuit import RestDhwCircuit
+from .rest_heat_source import RestHeatSource
 from .rest_heating_circuit import RestHeatingCircuit
 from .rest_zone import RestZone
 
@@ -112,22 +113,56 @@ class RestGatewayWrapper:
         "/dhwCircuits/dhw1/temperatureLevels/high",
     ]
     DHW_ENDPOINTS = [*DHW_CORE_ENDPOINTS, *DHW_SUPPLEMENTAL_ENDPOINTS]
+    # Boiler values (live verified on rrc2, STATUS.md §3.12), read only.
+    HEAT_SOURCE_ENDPOINTS = [
+        "/heatSources/actualSupplyTemperature",
+        "/heatSources/returnTemperature",
+        "/heatSources/actualModulation",
+        "/heatSources/CHpumpModulation",
+        "/heatSources/flameIndication",
+        "/heatSources/numberOfStarts",
+        "/system/appliance/causeCode",
+        "/system/appliance/displayCode",
+        "/system/appliance/blockingError",
+        "/system/appliance/lockingError",
+        "/system/appliance/maintenanceRequest",
+        "/notifications",
+    ]
+    HEAT_SOURCE_CONFIG_ENDPOINTS = [
+        "/heatSources/antiFastCycleTime",
+    ]
     MODELLED_ENDPOINTS = [
         *ZONE_ENDPOINTS,
         *SYSTEM_ENDPOINTS,
         *HEATING_CIRCUIT_ENDPOINTS,
         *DHW_ENDPOINTS,
+        *HEAT_SOURCE_ENDPOINTS,
+        *HEAT_SOURCE_CONFIG_ENDPOINTS,
     ]
     BULK_REQUEST_GROUPS = {
         "zone_core": ZONE_CORE_ENDPOINTS,
         "system_sensors": SYSTEM_SENSOR_ENDPOINTS,
         "heating_circuit_core": HEATING_CIRCUIT_CORE_ENDPOINTS,
         "dhw_core": DHW_CORE_ENDPOINTS,
+        "heat_source": HEAT_SOURCE_ENDPOINTS,
         "system_controls": SYSTEM_CONTROL_ENDPOINTS,
         "zone_supplemental": ZONE_SUPPLEMENTAL_ENDPOINTS,
         "heating_circuit_supplemental": HEATING_CIRCUIT_SUPPLEMENTAL_ENDPOINTS,
         "dhw_supplemental": DHW_SUPPLEMENTAL_ENDPOINTS,
+        "heat_source_config": HEAT_SOURCE_CONFIG_ENDPOINTS,
     }
+    # Per-group poll interval. Groups not listed are requested every
+    # coordinator cycle (SCAN_INTERVAL). Slow groups hold settings that rarely
+    # change; their paths go stale after 2 x their interval.
+    BULK_GROUP_INTERVALS = {
+        "zone_supplemental": SLOW_SCAN_INTERVAL,
+        "heating_circuit_supplemental": SLOW_SCAN_INTERVAL,
+        "dhw_supplemental": SLOW_SCAN_INTERVAL,
+        "heat_source_config": SLOW_SCAN_INTERVAL,
+    }
+    # Coordinator cycles jitter slightly; a slow group counts as due this
+    # many seconds early so it is not pushed back by a whole cycle.
+    GROUP_DUE_SLACK_SECONDS = 5.0
     BULK_PRIMARY_ENDPOINTS = [
         path
         for paths in BULK_REQUEST_GROUPS.values()
@@ -137,6 +172,22 @@ class RestGatewayWrapper:
     # Enumerated leaves: only these (case-insensitive) string values are
     # usable. Anything else (unknown text, booleans, numbers) is rejected so it
     # can never be mapped to a wrong state such as "heat".
+    # "true"/"false" strings (or JSON booleans) only.
+    BOOLEAN_STRING_ENDPOINTS = frozenset(
+        {
+            "/system/appliance/blockingError",
+            "/system/appliance/lockingError",
+            "/system/appliance/maintenanceRequest",
+        }
+    )
+    # Leaves whose value is a list (PointT type errorList).
+    LIST_ENDPOINTS = frozenset({"/notifications"})
+    # String leaves (stringValue): typed *before* the generic scalar check so
+    # booleans/numbers never count as received. Value: empty string allowed?
+    STRING_ENDPOINTS = {
+        "/heatSources/flameIndication": False,  # unknown modes are usable
+        "/system/appliance/displayCode": True,  # "" = display cleared
+    }
     ENUM_ENDPOINTS = {
         "/zones/zn1/userMode": frozenset({"manual", "automatic", "off"}),
     }
@@ -174,6 +225,13 @@ class RestGatewayWrapper:
             "/system/awayMode/temperature",
             "/system/openWindowDetection/duration",
             "/system/openWindowDetection/temperature",
+            "/heatSources/actualSupplyTemperature",
+            "/heatSources/returnTemperature",
+            "/heatSources/actualModulation",
+            "/heatSources/CHpumpModulation",
+            "/heatSources/numberOfStarts",
+            "/system/appliance/causeCode",
+            "/heatSources/antiFastCycleTime",
         }
     )
 
@@ -206,6 +264,10 @@ class RestGatewayWrapper:
         self._heating_circuits = []
         self._rest_heating_circuits = []
         self._dhw_circuits = []
+        self._heat_sources: list[RestHeatSource] = []
+        # Monotonic time of the last poll in which a group delivered at least
+        # one valid path (drives the per-group interval).
+        self._group_last_success: dict[str, float] = {}
         self.device_name = None
         self.firmware = None
         self.product_id = None
@@ -223,6 +285,11 @@ class RestGatewayWrapper:
     def zones(self):
         """Return zones list."""
         return list(self._zones.values())
+
+    @property
+    def heat_sources(self) -> list[RestHeatSource]:
+        """Return heat sources (boiler)."""
+        return self._heat_sources
 
     @property
     def dhw_circuits(self):
@@ -311,6 +378,17 @@ class RestGatewayWrapper:
             else:
                 _LOGGER.warning("Failed to initialize DHW circuit dhw1")
 
+            # Create the heat source (boiler) model. Paths it needs are only
+            # read via bulk; if the gateway does not deliver them, the
+            # entities stay unavailable (A8 freshness).
+            heat_source = RestHeatSource(
+                client=self.client,
+                device_id=self.device_id,
+                gateway_wrapper=self,
+            )
+            await heat_source.initialize()
+            self._heat_sources.append(heat_source)
+
             _LOGGER.info(
                 "Initialized gateway %s (firmware: %s, zones: %d, REST heating circuits: %d, DHW circuits: %d)",
                 self.device_id,
@@ -332,8 +410,42 @@ class RestGatewayWrapper:
         """Return a cached resource payload if available."""
         return self._resource_cache.get(path)
 
+    def group_interval(self, group_name: str):
+        """Return the poll interval of a bulk group."""
+        return self.BULK_GROUP_INTERVALS.get(group_name, SCAN_INTERVAL)
+
+    def group_of_path(self, path: str) -> str | None:
+        """Return the bulk group that requests `path`."""
+        for group_name, group_paths in self.BULK_REQUEST_GROUPS.items():
+            if path in group_paths:
+                return group_name
+        return None
+
+    def stale_after_for(self, path: str) -> float:
+        """Return after how many seconds `path` counts as stale.
+
+        STALE_AFTER for groups polled every cycle; 2 x the group interval for
+        slower groups (a single missed poll must not make them unavailable).
+        """
+        group = self.group_of_path(path)
+        interval = self.group_interval(group) if group else SCAN_INTERVAL
+        if interval > SCAN_INTERVAL:
+            return 2 * interval.total_seconds()
+        return STALE_AFTER.total_seconds()
+
+    def _is_group_due(self, group_name: str, now: float) -> bool:
+        """Return True if the group should be requested in this cycle."""
+        interval = self.group_interval(group_name)
+        if interval <= SCAN_INTERVAL:
+            # Core groups: every cycle, also on early (requested) refreshes.
+            return True
+        last = self._group_last_success.get(group_name)
+        if last is None:
+            return True
+        return (now - last) + self.GROUP_DUE_SLACK_SECONDS >= interval.total_seconds()
+
     def is_path_fresh(self, path: str) -> bool:
-        """Return True if `path` was validly received within STALE_AFTER.
+        """Return True if `path` was validly received within its stale limit.
 
         Paths that were never received (or only written optimistically) are
         not fresh. The cached last value is kept for diagnostics only.
@@ -341,7 +453,30 @@ class RestGatewayWrapper:
         received = self._last_valid.get(path)
         if received is None:
             return False
-        return (self._clock() - received) <= STALE_AFTER.total_seconds()
+        return (self._clock() - received) <= self.stale_after_for(path)
+
+    def diagnostics_snapshot(self) -> dict[str, Any]:
+        """Return poll/freshness state for the diagnostics download."""
+        now = self._clock()
+        groups = {}
+        for group_name, group_paths in self.BULK_REQUEST_GROUPS.items():
+            last = self._group_last_success.get(group_name)
+            groups[group_name] = {
+                "interval_s": self.group_interval(group_name).total_seconds(),
+                "paths": len(group_paths),
+                "last_success_age_s": None if last is None else round(now - last, 1),
+            }
+        modelled = [p for paths in self.BULK_REQUEST_GROUPS.values() for p in paths]
+        return {
+            "groups": groups,
+            "stale_paths": sorted(
+                p for p in modelled if p in self._last_valid and not self.is_path_fresh(p)
+            ),
+            "never_received_paths": sorted(
+                p for p in modelled if p not in self._last_valid and p not in self._bulk_blacklist
+            ),
+            "blacklisted_paths": sorted(self._bulk_blacklist),
+        }
 
     @classmethod
     def _is_usable_payload(cls, path: str, payload: Any) -> bool:
@@ -355,8 +490,18 @@ class RestGatewayWrapper:
         if not isinstance(payload, dict) or "value" not in payload:
             return False
         value = payload["value"]
+        if path in cls.LIST_ENDPOINTS:
+            return isinstance(value, list)
         if value is None or isinstance(value, (dict, list)):
             return False
+        if path in cls.STRING_ENDPOINTS:
+            if not isinstance(value, str):
+                return False
+            return cls.STRING_ENDPOINTS[path] or bool(value.strip())
+        if path in cls.BOOLEAN_STRING_ENDPOINTS:
+            return isinstance(value, bool) or (
+                isinstance(value, str) and value.lower() in ("true", "false")
+            )
         allowed = cls.ENUM_ENDPOINTS.get(path)
         if allowed is not None:
             return isinstance(value, str) and value.lower() in allowed
@@ -429,14 +574,20 @@ class RestGatewayWrapper:
 
         expected_paths: set[str] = set()
         seen_paths: set[str] = set()
-        for group_name, group_paths in self.BULK_REQUEST_GROUPS.items():
+        cycle_start = self._clock()
+
+        def _requestable(paths: list[str]) -> bool:
+            return any(path not in self._bulk_blacklist for path in paths)
+
+        async def _poll_group(group_name: str, group_paths: list[str]) -> None:
+            """Request one group and merge its valid payloads."""
             bulk_paths = [
                 path
                 for path in group_paths
                 if path not in self._bulk_blacklist and path not in seen_paths
             ]
             if not bulk_paths:
-                continue
+                return
             expected_paths.update(bulk_paths)
 
             response_data = None
@@ -465,7 +616,7 @@ class RestGatewayWrapper:
                         response_data = None
 
             if response_data is None:
-                continue
+                return
 
             try:
                 payloads, failures = self._extract_bulk_payloads(response_data)
@@ -478,7 +629,7 @@ class RestGatewayWrapper:
                     group_name,
                     err,
                 )
-                continue
+                return
             # Only paths requested by this group count; anything else in the
             # answer is ignored rather than trusted.
             requested = set(bulk_paths)
@@ -489,12 +640,40 @@ class RestGatewayWrapper:
                 self._resource_cache[path] = payload
                 self._last_valid[path] = received_at
                 seen_paths.add(path)
+            if requested & seen_paths:
+                self._group_last_success[group_name] = cycle_start
 
             for path, failure in failures.items():
                 if path not in requested:
                     continue
                 if isinstance(failure, dict) and failure.get("serverStatus") == 403:
                     self._bulk_blacklist.add(path)
+
+        # Slow groups polled recently are skipped: their paths are not
+        # expected in this cycle (freshness uses 2 x the group interval).
+        due = [
+            (group_name, group_paths)
+            for group_name, group_paths in self.BULK_REQUEST_GROUPS.items()
+            if self._is_group_due(group_name, cycle_start) and _requestable(group_paths)
+        ]
+        for group_name, group_paths in due:
+            await _poll_group(group_name, group_paths)
+
+        if not seen_paths and not any(_requestable(paths) for _name, paths in due):
+            # Nothing valid and no due path is requestable any more (e.g. every
+            # fast path is 403-blacklisted, including blocks that arrived in
+            # this very cycle): read not-yet-due groups one by one instead of
+            # reporting an outage without having asked anything, and stop at
+            # the first valid answer so the slow groups keep their interval.
+            # Unusable answers from still-requestable paths are a real outage
+            # and do not trigger this fallback.
+            polled = {group_name for group_name, _paths in due}
+            for group_name, group_paths in self.BULK_REQUEST_GROUPS.items():
+                if group_name in polled or not _requestable(group_paths):
+                    continue
+                await _poll_group(group_name, group_paths)
+                if seen_paths:
+                    break
 
         # Anything requested but not validly received counts as failed,
         # including paths silently omitted from the answer.
@@ -575,6 +754,10 @@ class RestGatewayWrapper:
         cached["id"] = path
         cached["value"] = value
         self._resource_cache[path] = cached
+        # Confirm the written value with the next poll, even for slow groups.
+        group = self.group_of_path(path)
+        if group is not None:
+            self._group_last_success.pop(group, None)
         return True
 
     async def update(self) -> None:
@@ -596,6 +779,9 @@ class RestGatewayWrapper:
             # Update all DHW circuit objects
             for dhw in self._dhw_circuits:
                 await dhw.update()
+
+            for heat_source in self._heat_sources:
+                await heat_source.update()
 
             _LOGGER.debug("Updated gateway data for %s", self.device_id)
 

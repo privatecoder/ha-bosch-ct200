@@ -40,5 +40,62 @@
       "reauth_successful": "Re-authentication was successful.",
       "reauth_unknown_entry": "Could not find the original Bosch CT200 entry to re-authenticate."
     }
+  },
+  "entity": {
+    "sensor": {
+      "supply_temperature": {
+        "name": "Supply temperature"
+      },
+      "return_temperature": {
+        "name": "Return temperature"
+      },
+      "temperature_spread": {
+        "name": "Supply/return spread"
+      },
+      "burner_modulation": {
+        "name": "Burner modulation"
+      },
+      "pump_modulation": {
+        "name": "Pump modulation"
+      },
+      "burner_mode": {
+        "name": "Burner mode",
+        "state": {
+          "off": "Off",
+          "ch": "Heating",
+          "dhw": "Hot water",
+          "unknown": "Unknown"
+        }
+      },
+      "burner_starts": {
+        "name": "Burner starts"
+      },
+      "status_code": {
+        "name": "Status code"
+      },
+      "display_code": {
+        "name": "Display code"
+      },
+      "active_notifications": {
+        "name": "Active notifications"
+      },
+      "anti_cycle_time": {
+        "name": "Anti-cycle time"
+      }
+    },
+    "binary_sensor": {
+      "flame": {
+        "name": "Flame"
+      },
+      "blocking_error": {
+        "name": "Blocking error"
+      },
+      "locking_error": {
+        "name": "Locking error"
+      },
+      "maintenance_request": {
+        "name": "Maintenance request"
+      }
+    }
   }
 }

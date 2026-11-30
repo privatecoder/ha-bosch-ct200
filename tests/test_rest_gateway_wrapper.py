@@ -13,6 +13,8 @@ mock_const = MagicMock()
 mock_const.DEVICE_ID = "device_id"
 mock_const.UUID = "uuid"
 mock_const.STALE_AFTER = timedelta(minutes=10)
+mock_const.SCAN_INTERVAL = timedelta(seconds=60)
+mock_const.SLOW_SCAN_INTERVAL = timedelta(minutes=15)
 mock_rest_zone = MagicMock()
 mock_rest_heating_circuit = MagicMock()
 mock_rest_dhw_circuit = MagicMock()

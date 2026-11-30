@@ -66,3 +66,44 @@ def resolve_source_path(bosch_object, attribute: str) -> str | None:
         return None
     path = source_path(attribute)
     return path if isinstance(path, str) else None
+
+
+class BoschHeatSourceEntity(BoschCoordinatorEntity):
+    """Base for heat-source (boiler) entities, using the modern entity pattern.
+
+    New entities only: `has_entity_name` + `translation_key`, unique ID
+    `<uuid>_hs1_<key>` and a device identified by the pair
+    `(DOMAIN, "<uuid>_hs1")` below the CT200 device.
+    """
+
+    _attr_has_entity_name = True
+
+    def __init__(self, coordinator, gateway, heat_source, uuid: str, description) -> None:
+        """Initialize the entity."""
+        super().__init__(coordinator)
+        self.entity_description = description
+        self._gateway = gateway
+        self._heat_source = heat_source
+        self._uuid = uuid
+        self._attr_translation_key = description.key
+        self._attr_unique_id = f"{uuid}_{heat_source.id}_{description.key}"
+        self._source_path = heat_source.source_path(description.source)
+        self._extra_source_paths = tuple(
+            path
+            for path in (heat_source.source_path(source) for source in description.extra_sources)
+            if path
+        )
+        self._attr_device_info = DeviceInfo(
+            identifiers={(DOMAIN, f"{uuid}_{heat_source.id}")},
+            manufacturer="Bosch",
+            model="Heat source",
+            name="Heat source",
+            via_device=(DOMAIN, uuid),
+        )
+
+    @property
+    def available(self) -> bool:
+        """Available while the main and all additional source paths are fresh."""
+        if not super().available:
+            return False
+        return all(self._gateway.is_path_fresh(path) for path in self._extra_source_paths)

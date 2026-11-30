@@ -11,6 +11,7 @@ SENSOR = "sensor"
 NUMBER = "number"
 SELECT = "select"
 SWITCH = "switch"
+BINARY_SENSOR = "binary_sensor"
 VALUE = "value"
 ENTRY_ID = "entry_id"
 
@@ -23,6 +24,12 @@ SERVICE_GET = "send_custom_get"
 SERVICE_UPDATE = "update_thermostat"
 
 SCAN_INTERVAL = timedelta(seconds=60)
+# Bulk groups with slowly changing settings are only requested this often.
+# Their paths go stale after 2 x this interval (see RestGatewayWrapper).
+SLOW_SCAN_INTERVAL = timedelta(minutes=15)
+# Energy history (daily kWh) import into HA long-term statistics.
+ENERGY_IMPORT_INTERVAL = timedelta(hours=6)
+ENERGY = "energy"
 # A modeled value counts as stale (entity unavailable) when its resource path
 # was not validly received from PointT for longer than this.
 STALE_AFTER = timedelta(minutes=10)
