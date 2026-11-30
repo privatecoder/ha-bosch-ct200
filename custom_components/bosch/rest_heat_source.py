@@ -27,6 +27,8 @@ STATUS_CODE_DESCRIPTIONS: dict[int, str] = {
 
 BURNER_MODES = ["off", "ch", "dhw", "unknown"]
 MAX_NOTIFICATIONS_ATTRIBUTE = 10
+# State for an empty display code (translated: "No code" / "Kein Code").
+DISPLAY_CODE_NONE = "none"
 
 
 def _as_float(data: dict[str, Any] | None) -> float | None:
@@ -239,8 +241,15 @@ class RestHeatSource:
 
     @property
     def display_code(self) -> str | None:
-        """Return the display (fault) code; empty means none."""
-        return self._display_code or None
+        """Return the display (fault) code.
+
+        "" from PointT means the display was cleared and is reported as the
+        (translated) state "none"; real codes are returned unchanged. None
+        only if no valid value was ever received.
+        """
+        if self._display_code is None:
+            return None
+        return self._display_code or DISPLAY_CODE_NONE
 
     @property
     def blocking_error(self) -> bool | None:

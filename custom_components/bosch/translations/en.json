@@ -74,7 +74,10 @@
         "name": "Status code"
       },
       "display_code": {
-        "name": "Display code"
+        "name": "Display code",
+        "state": {
+          "none": "No code"
+        }
       },
       "active_notifications": {
         "name": "Active notifications"
