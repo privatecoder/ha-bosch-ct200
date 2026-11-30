@@ -307,6 +307,7 @@ async def test_every_platform_maps_entities_to_their_source_path():
     for path, entity in entities.items():
         state["available"] = {path}
         wrapper._last_valid.clear()
+        wrapper._group_last_success.clear()  # re-poll slow groups each round
         await wrapper.update()
         for other_path, other in entities.items():
             assert other.available is (other_path == path), (path, other_path)

@@ -154,10 +154,10 @@ def test_dhw_operation_mode_and_extra_dhw_are_modeled():
 def test_removed_platform_files_stay_deleted():
     """Unreachable platform modules should stay deleted in the CT200-only runtime."""
     bosch_dir = Path(__file__).parent.parent / "custom_components" / "bosch"
-    removed_platform = "binary" + "_sensor.py"
+    # binary_sensor.py is back on purpose (heat source: flame/error flags,
+    # brief-implementer-heatsource.md); the legacy modules stay deleted.
     removed_heater = "water_" + "heater.py"
     removed_paths = [
-        bosch_dir / removed_platform,
         bosch_dir / removed_heater,
         bosch_dir / "sensor" / "bosch.py",
         bosch_dir / "sensor" / "circuit.py",
@@ -823,10 +823,12 @@ def _load_bosch_init_runtime_module():
         "custom_components.bosch.const": _module_with_attrs(
             "custom_components.bosch.const",
             ACCESS_TOKEN="access_token",
+            BINARY_SENSOR="binary_sensor",
             CLIMATE="climate",
             COORDINATOR="coordinator",
             DEVICE_ID="device_id",
             DOMAIN="bosch",
+            ENERGY="energy",
             ENTRY_ID="entry_id",
             GATEWAY="gateway",
             NUMBER="number",
@@ -849,6 +851,10 @@ def _load_bosch_init_runtime_module():
             "custom_components.bosch.services",
             async_register_services=MagicMock(),
             async_remove_services=MagicMock(),
+        ),
+        "custom_components.bosch.energy_history": _module_with_attrs(
+            "custom_components.bosch.energy_history",
+            async_setup_energy_import=MagicMock(return_value="importer"),
         ),
         "homeassistant": ModuleType("homeassistant"),
         "homeassistant.config_entries": _module_with_attrs(
@@ -1511,3 +1517,62 @@ async def test_select_gateway_returns_to_login_when_token_is_revoked():
         assert handler._pending_access_token is None
         assert handler._pending_refresh_token is None
         assert handler._pending_gateways == []
+
+
+
+# ---------------------------------------------------------------------------
+# Heat source / energy history wiring (brief-implementer-heatsource.md)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_setup_entry_starts_energy_import_after_platforms():
+    module = _load_bosch_init_runtime_module()
+    entry = SimpleNamespace(
+        entry_id="entry-1",
+        unique_id="uuid-real",
+        data={"device_id": "101426422", "uuid": "uuid-real", "access_token": "a", "refresh_token": "r"},
+    )
+    order = []
+    hass = SimpleNamespace(
+        data={},
+        config_entries=SimpleNamespace(
+            async_update_entry=MagicMock(),
+            async_forward_entry_setups=AsyncMock(side_effect=lambda *a: order.append("platforms")),
+        ),
+    )
+    module.RestGatewayWrapper = MagicMock(
+        return_value=SimpleNamespace(initialize=AsyncMock(return_value=True), device_name=None, firmware=None)
+    )
+    module.DataUpdateCoordinator = MagicMock(
+        return_value=SimpleNamespace(async_config_entry_first_refresh=AsyncMock())
+    )
+    module.async_register_services = MagicMock()
+    module.dr = SimpleNamespace(async_get=MagicMock())
+    client = object()
+    module.PointTRestClient = MagicMock(return_value=client)
+    module.async_setup_energy_import = MagicMock(
+        side_effect=lambda *a: order.append("energy") or "importer"
+    )
+
+    assert await module.async_setup_entry(hass, entry) is True
+
+    module.async_setup_energy_import.assert_called_once_with(hass, entry, client, "uuid-real")
+    assert order == ["platforms", "energy"]
+    assert hass.data["bosch"]["uuid-real"]["energy"] == "importer"
+    assert "binary_sensor" in module.PLATFORMS
+
+
+def test_manifest_does_not_require_recorder():
+    """Review heatsource R1/M1: a failing recorder must not block the CT200 setup.
+
+    Neither a hard dependency nor an after_dependency: both make HA set up (and
+    wait for) the recorder before this integration.
+    """
+    import json
+
+    manifest = json.loads(
+        (Path(__file__).parent.parent / "custom_components" / "bosch" / "manifest.json").read_text()
+    )
+    assert "recorder" not in manifest.get("dependencies", [])
+    assert "recorder" not in manifest.get("after_dependencies", [])

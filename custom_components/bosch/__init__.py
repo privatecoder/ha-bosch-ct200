@@ -13,10 +13,12 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 
 from .const import (
     ACCESS_TOKEN,
+    BINARY_SENSOR,
     CLIMATE,
     COORDINATOR,
     DEVICE_ID,
     DOMAIN,
+    ENERGY,
     ENTRY_ID,
     GATEWAY,
     NUMBER,
@@ -27,6 +29,7 @@ from .const import (
     SWITCH,
     UUID,
 )
+from .energy_history import async_setup_energy_import
 from .exceptions import PointTTransientError
 from .pointt_rest_client import PointTRestClient
 from .rest_gateway_wrapper import RestGatewayWrapper
@@ -34,7 +37,7 @@ from .services import async_register_services, async_remove_services
 
 _LOGGER = logging.getLogger(__name__)
 
-PLATFORMS = [CLIMATE, SENSOR, NUMBER, SELECT, SWITCH]
+PLATFORMS = [CLIMATE, SENSOR, BINARY_SENSOR, NUMBER, SELECT, SWITCH]
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
@@ -163,6 +166,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     async_register_services(hass, entry)
+    # Energy history -> HA long-term statistics: background task now and
+    # every 6 h; never part of (or blocking) the coordinator poll.
+    domain_data[uuid][ENERGY] = async_setup_energy_import(hass, entry, client, uuid)
     return True
 
 

@@ -1,6 +1,7 @@
 """Support for Bosch REST sensors."""
 from ..const import COORDINATOR, DOMAIN, GATEWAY, SENSOR, UUID
 from .dhw_sensor import RestDhwSensor
+from .heat_source_sensor import HEAT_SOURCE_SENSORS, BoschHeatSourceSensor
 from .heating_circuit_sensor import RestHeatingCircuitSensor
 from .system_sensor import RestSystemSensor
 from .zone_sensor import RestZoneSensor
@@ -128,6 +129,12 @@ async def async_setup_entry(hass, config_entry, async_add_entities):
                     is_enabled=True,
                 )
             )
+
+    for heat_source in gateway.heat_sources:
+        sensors.extend(
+            BoschHeatSourceSensor(coordinator, gateway, heat_source, uuid, description)
+            for description in HEAT_SOURCE_SENSORS
+        )
 
     data[SENSOR] = sensors
     async_add_entities(sensors)
