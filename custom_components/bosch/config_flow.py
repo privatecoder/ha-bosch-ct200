@@ -2,16 +2,19 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import hashlib
 import logging
 
+import aiohttp
 import voluptuous as vol
 from homeassistant import config_entries
 from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from .const import ACCESS_TOKEN, DEVICE_ID, DOMAIN, REFRESH_TOKEN, UUID
+from .exceptions import PointTTransientError
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -66,6 +69,49 @@ class BoschFlowHandler(config_entries.ConfigFlow):
         return "invalid_code"
 
     @staticmethod
+    def _map_transient_error(err: PointTTransientError) -> str:
+        """Map transient SingleKey ID / PointT failures to a retryable form error."""
+        if err.status is None:
+            # Network error or timeout: no HTTP answer at all.
+            return "network_error"
+        # HTTP 429 / 5xx / unexpected answer: the service is temporarily unavailable.
+        return "service_unavailable"
+
+    @classmethod
+    def _map_request_error(cls, err: Exception) -> str:
+        """Map errors of PointT requests made after a successful token POST."""
+        if isinstance(err, PointTTransientError):
+            return cls._map_transient_error(err)
+        if isinstance(err, aiohttp.ClientResponseError):
+            if err.status == 429 or err.status >= 500:
+                return "service_unavailable"
+            return "auth_failed"
+        # aiohttp.ClientError (no HTTP answer) or asyncio.TimeoutError
+        return "network_error"
+
+    async def _async_tokens_updated(self, access_token: str, refresh_token: str) -> None:
+        """Keep the latest confirmed token pair when a temporary client rotates it."""
+        self._pending_access_token = access_token
+        self._pending_refresh_token = refresh_token
+
+    def _new_client(self, session, device_id: str):
+        """Create a temporary client using (and tracking) the current token pair.
+
+        Bosch may rotate the refresh token whenever a client refreshes after a
+        401. The callback carries the new pair across the temporary clients of
+        this flow, so the entry / reauth result always stores the latest one.
+        """
+        from .pointt_rest_client import PointTRestClient
+
+        return PointTRestClient(
+            session=session,
+            device_id=device_id,
+            access_token=self._pending_access_token,
+            refresh_token=self._pending_refresh_token,
+            token_update_callback=self._async_tokens_updated,
+        )
+
+    @staticmethod
     def _select_ct200_gateway(gateways: list[dict]) -> dict | None:
         """Select the first CT200/EasyControl gateway from a gateway list."""
         for gateway in gateways:
@@ -103,25 +149,20 @@ class BoschFlowHandler(config_entries.ConfigFlow):
             errors=errors or {},
         )
 
-    async def _async_create_entry_for_gateway(
-        self,
-        *,
-        session,
-        device_id: str,
-        access_token: str,
-        refresh_token: str,
-    ):
-        """Fetch device info and create a config entry for a selected gateway."""
-        from .pointt_rest_client import PointTRestClient
+    async def _async_create_entry_for_gateway(self, *, session, device_id: str):
+        """Fetch device info and create a config entry for a selected gateway.
 
-        client = PointTRestClient(
-            session=session,
-            device_id=device_id,
-            access_token=access_token,
-            refresh_token=refresh_token,
-        )
+        Uses the flow's current token pair (self._pending_*), which reflects
+        any rotation that happened while talking to PointT.
+        """
+        client = self._new_client(session, device_id)
         device_info = await client.get_device_info()
-        uuid = device_info.get("uuid", device_id)
+        # get_device_info() returns {"uuid": None} when the /gateway/uuid leaf is
+        # missing, so `.get("uuid", device_id)` would not fall back. Use the
+        # stable PointT gateway ID instead of an empty UUID. Entries that were
+        # created with a real UUID are not affected: this only runs when a new
+        # entry is created, and their uuid / unique_id stay unchanged.
+        uuid = device_info.get("uuid") or device_id
 
         await self.async_set_unique_id(uuid)
         self._abort_if_unique_id_configured()
@@ -132,8 +173,8 @@ class BoschFlowHandler(config_entries.ConfigFlow):
             data={
                 DEVICE_ID: device_id,
                 UUID: uuid,
-                ACCESS_TOKEN: access_token,
-                REFRESH_TOKEN: refresh_token,
+                ACCESS_TOKEN: self._pending_access_token,
+                REFRESH_TOKEN: self._pending_refresh_token,
             },
         )
 
@@ -183,7 +224,7 @@ class BoschFlowHandler(config_entries.ConfigFlow):
 
     async def async_step_oauth_exchange(self, user_input=None):
         """Exchange the authorization code for tokens and discover the device."""
-        from .pointt_rest_client import PointTRestClient, exchange_code_for_tokens
+        from .pointt_rest_client import exchange_code_for_tokens
 
         del user_input
 
@@ -194,13 +235,10 @@ class BoschFlowHandler(config_entries.ConfigFlow):
                 code=self._auth_code,
                 code_verifier=self._code_verifier,
             )
+            self._pending_access_token = access_token
+            self._pending_refresh_token = refresh_token
 
-            temp_client = PointTRestClient(
-                session=session,
-                device_id="",
-                access_token=access_token,
-                refresh_token=refresh_token,
-            )
+            temp_client = self._new_client(session, "")
             gateways = self._filter_ct200_gateways(await temp_client.get_gateways())
             gateways = self._filter_unconfigured_gateways(gateways)
 
@@ -212,18 +250,24 @@ class BoschFlowHandler(config_entries.ConfigFlow):
                 return await self._async_create_entry_for_gateway(
                     session=session,
                     device_id=gateways[0]["deviceId"],
-                    access_token=access_token,
-                    refresh_token=refresh_token,
                 )
 
-            self._pending_access_token = access_token
-            self._pending_refresh_token = refresh_token
             self._pending_gateways = gateways
             return self._show_gateway_selection_form()
+        except PointTTransientError as err:
+            _LOGGER.warning("OAuth setup temporarily failed: %s", err)
+            return self._show_oauth_browser_form(
+                errors={"base": self._map_transient_error(err)}
+            )
         except ConfigEntryAuthFailed as err:
             _LOGGER.error("OAuth token exchange failed: %s", err)
             return self._show_oauth_browser_form(
                 errors={"base": self._map_oauth_exchange_error(err)}
+            )
+        except (aiohttp.ClientError, asyncio.TimeoutError) as err:
+            _LOGGER.warning("PointT request after sign-in failed: %s", err)
+            return self._show_oauth_browser_form(
+                errors={"base": self._map_request_error(err)}
             )
         except Exception as err:  # pylint: disable=broad-except
             _LOGGER.error("Error during OAuth setup: %s", err)
@@ -256,7 +300,7 @@ class BoschFlowHandler(config_entries.ConfigFlow):
 
     async def async_step_reauth_confirm(self, user_input=None):
         """Re-run the browser/paste OAuth flow and update the existing entry."""
-        from .pointt_rest_client import PointTRestClient, exchange_code_for_tokens
+        from .pointt_rest_client import exchange_code_for_tokens
 
         if user_input is None:
             return self._show_reauth_form()
@@ -285,13 +329,11 @@ class BoschFlowHandler(config_entries.ConfigFlow):
                 code_verifier=self._code_verifier,
             )
 
+            self._pending_access_token = access_token
+            self._pending_refresh_token = refresh_token
+
             # Verify the new authorization actually covers the configured device.
-            temp_client = PointTRestClient(
-                session=session,
-                device_id="",
-                access_token=access_token,
-                refresh_token=refresh_token,
-            )
+            temp_client = self._new_client(session, "")
             gateways = await temp_client.get_gateways()
             existing_device_id = entry.data.get(DEVICE_ID)
             if not any(
@@ -301,10 +343,20 @@ class BoschFlowHandler(config_entries.ConfigFlow):
                 return self._show_reauth_form(
                     errors={"base": "reauth_device_mismatch"}
                 )
+        except PointTTransientError as err:
+            _LOGGER.warning("OAuth reauth temporarily failed: %s", err)
+            return self._show_reauth_form(
+                errors={"base": self._map_transient_error(err)}
+            )
         except ConfigEntryAuthFailed as err:
             _LOGGER.error("OAuth reauth token exchange failed: %s", err)
             return self._show_reauth_form(
                 errors={"base": self._map_oauth_exchange_error(err)}
+            )
+        except (aiohttp.ClientError, asyncio.TimeoutError) as err:
+            _LOGGER.warning("PointT request during reauth failed: %s", err)
+            return self._show_reauth_form(
+                errors={"base": self._map_request_error(err)}
             )
         except Exception as err:  # pylint: disable=broad-except
             _LOGGER.error("Error during OAuth reauth: %s", err)
@@ -314,8 +366,9 @@ class BoschFlowHandler(config_entries.ConfigFlow):
             entry,
             data={
                 **entry.data,
-                ACCESS_TOKEN: access_token,
-                REFRESH_TOKEN: refresh_token,
+                # Latest confirmed pair (may have rotated during the check).
+                ACCESS_TOKEN: self._pending_access_token,
+                REFRESH_TOKEN: self._pending_refresh_token,
             },
             reason="reauth_successful",
         )
@@ -334,12 +387,25 @@ class BoschFlowHandler(config_entries.ConfigFlow):
             return self._show_gateway_selection_form(errors={"base": "invalid_device"})
 
         session = async_get_clientsession(self.hass)
-        return await self._async_create_entry_for_gateway(
-            session=session,
-            device_id=device_id,
-            access_token=self._pending_access_token,
-            refresh_token=self._pending_refresh_token,
-        )
+        try:
+            return await self._async_create_entry_for_gateway(
+                session=session,
+                device_id=device_id,
+            )
+        except ConfigEntryAuthFailed as err:
+            # Confirmed rejection: the pending tokens are useless; start over
+            # with a fresh sign-in.
+            _LOGGER.error("Bosch rejected the sign-in while loading the CT200: %s", err)
+            self._pending_access_token = None
+            self._pending_refresh_token = None
+            self._pending_gateways = []
+            self._code_verifier = None
+            return self._show_oauth_browser_form(errors={"base": "auth_failed"})
+        except (PointTTransientError, aiohttp.ClientError, asyncio.TimeoutError) as err:
+            _LOGGER.warning("Reading CT200 device info failed: %s", err)
+            return self._show_gateway_selection_form(
+                errors={"base": self._map_request_error(err)}
+            )
 
 
 config_entries.HANDLERS.register(DOMAIN)(BoschFlowHandler)

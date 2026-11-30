@@ -10,13 +10,13 @@ from homeassistant.components.sensor import (
 from homeassistant.const import PERCENTAGE, UnitOfTemperature, UnitOfTime
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from ..bosch_entity import BoschEntity
+from ..bosch_entity import BoschCoordinatorEntity, BoschEntity, resolve_source_path
 from ..const import DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
 
 
-class RestZoneSensor(CoordinatorEntity, BoschEntity, SensorEntity):
+class RestZoneSensor(BoschCoordinatorEntity, BoschEntity, SensorEntity):
     """Representation of a REST zone sensor."""
 
     # Sensor configuration mapping
@@ -94,6 +94,7 @@ class RestZoneSensor(CoordinatorEntity, BoschEntity, SensorEntity):
 
         # Generate unique ID
         self._attr_unique_id = f"{uuid}{zone.id}_{sensor_type}"
+        self._source_path = resolve_source_path(zone, sensor_type)
 
         # CoordinatorEntity is first in the MRO, so BoschEntity must be
         # initialized explicitly with the metadata context.

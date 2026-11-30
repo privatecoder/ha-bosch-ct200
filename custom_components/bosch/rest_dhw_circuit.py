@@ -10,8 +10,37 @@ if TYPE_CHECKING:
 _LOGGER = logging.getLogger(__name__)
 
 
+def _as_float(data: dict[str, Any] | None) -> float | None:
+    """Return the payload value as float, or None if missing/unparseable.
+
+    Parsing is per field so one defective leaf cannot skip the others; the
+    previous (confirmed) value is kept in that case.
+    """
+    if not data or "value" not in data:
+        return None
+    try:
+        return float(data["value"])
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
 class RestDhwCircuit:
     """DHW wrapper for modeled CT200 resources."""
+
+    # Property name -> resource path suffix below /dhwCircuits/{dhw_id}.
+    SOURCE_PATHS = {
+        "actual_temp": "actualTemp",
+        "hot_water_system": "hotWaterSystem",
+        "state": "state",
+        "operation_mode": "operationMode",
+        "extra_dhw": "extraDhw",
+        "extra_dhw_duration": "extraDhwDuration",
+        "temp_high": "temperatureLevels/high",
+        "thermal_disinfect_state": "thermalDisinfect/state",
+        "thermal_disinfect_weekday": "thermalDisinfect/weekDay",
+        "thermal_disinfect_time": "thermalDisinfect/time",
+        "thermal_disinfect_last_result": "thermalDisinfect/lastResult",
+    }
 
     def __init__(
         self,
@@ -62,6 +91,11 @@ class RestDhwCircuit:
         if self._gateway_wrapper is not None:
             return self._gateway_wrapper.get_cached_resource(path)
         return await self.client.get_resource(path)
+
+    def source_path(self, attribute: str) -> str | None:
+        """Return the PointT resource path backing a DHW property."""
+        suffix = self.SOURCE_PATHS.get(attribute)
+        return f"/dhwCircuits/{self.dhw_id}/{suffix}" if suffix else None
 
     @property
     def id(self) -> str:
@@ -157,8 +191,9 @@ class RestDhwCircuit:
         try:
             # Fetch sensor values
             actual_temp_data = await self._get_resource(f"/dhwCircuits/{self.dhw_id}/actualTemp")
-            if actual_temp_data and "value" in actual_temp_data:
-                self._actual_temp = float(actual_temp_data["value"])
+            value = _as_float(actual_temp_data)
+            if value is not None:
+                self._actual_temp = value
 
             hot_water_system_data = await self._get_resource(f"/dhwCircuits/{self.dhw_id}/hotWaterSystem")
             if hot_water_system_data and "value" in hot_water_system_data:
@@ -179,13 +214,15 @@ class RestDhwCircuit:
                 self._extra_dhw = extra_dhw_data["value"]
 
             extra_dhw_duration_data = await self._get_resource(f"/dhwCircuits/{self.dhw_id}/extraDhwDuration")
-            if extra_dhw_duration_data and "value" in extra_dhw_duration_data:
-                self._extra_dhw_duration = float(extra_dhw_duration_data["value"])
+            value = _as_float(extra_dhw_duration_data)
+            if value is not None:
+                self._extra_dhw_duration = value
 
             # Fetch temperature levels
             temp_high_data = await self._get_resource(f"/dhwCircuits/{self.dhw_id}/temperatureLevels/high")
-            if temp_high_data and "value" in temp_high_data:
-                self._temp_high = float(temp_high_data["value"])
+            value = _as_float(temp_high_data)
+            if value is not None:
+                self._temp_high = value
 
             # Fetch thermal disinfect settings
             thermal_state_data = await self._get_resource(f"/dhwCircuits/{self.dhw_id}/thermalDisinfect/state")
@@ -197,8 +234,9 @@ class RestDhwCircuit:
                 self._thermal_disinfect_weekday = thermal_weekday_data["value"]
 
             thermal_time_data = await self._get_resource(f"/dhwCircuits/{self.dhw_id}/thermalDisinfect/time")
-            if thermal_time_data and "value" in thermal_time_data:
-                self._thermal_disinfect_time = float(thermal_time_data["value"])
+            value = _as_float(thermal_time_data)
+            if value is not None:
+                self._thermal_disinfect_time = value
 
             thermal_result_data = await self._get_resource(f"/dhwCircuits/{self.dhw_id}/thermalDisinfect/lastResult")
             if thermal_result_data and "value" in thermal_result_data:

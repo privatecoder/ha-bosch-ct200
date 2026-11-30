@@ -11,8 +11,8 @@ from homeassistant.components.climate.const import (
 )
 from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
 from homeassistant.helpers.entity import DeviceInfo
-from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
+from .bosch_entity import BoschCoordinatorEntity, resolve_source_path
 from .const import (
     CLIMATE,
     COORDINATOR,
@@ -46,7 +46,7 @@ async def async_setup_entry(hass, config_entry, async_add_entities):
     return True
 
 
-class RestBoschThermostat(CoordinatorEntity, ClimateEntity):
+class RestBoschThermostat(BoschCoordinatorEntity, ClimateEntity):
     """Representation of a Bosch thermostat for the OAuth2 (REST) path."""
 
     _attr_has_entity_name = True
@@ -62,6 +62,9 @@ class RestBoschThermostat(CoordinatorEntity, ClimateEntity):
             "Zone " if "/zones" in bosch_object.attr_id else "Heating circuit "
         )
         self._attr_unique_id = f"{uuid}{bosch_object.id}"
+        # Main path: the climate entity is available while the measured room
+        # temperature is fresh (other zone paths may lag behind).
+        self._source_path = resolve_source_path(bosch_object, "current_temp")
         self._attr_name = f"{self._name_prefix}{bosch_object.name}"
         # Initialise state from the bosch_object so the entity is ready before
         # the first coordinator refresh.
@@ -173,13 +176,21 @@ class RestBoschThermostat(CoordinatorEntity, ClimateEntity):
     # ------------------------------------------------------------------
 
     async def async_set_hvac_mode(self, hvac_mode):
-        """Set operation mode."""
+        """Set operation mode.
+
+        Write failures raise HomeAssistantError (invalid modes
+        ServiceValidationError) so the action fails visibly.
+        """
         _LOGGER.debug("Setting operation mode %s.", hvac_mode)
         await self._bosch_object.set_ha_mode(hvac_mode)
         await self.coordinator.async_request_refresh()
 
     async def async_set_temperature(self, **kwargs):
-        """Set new target temperature."""
+        """Set new target temperature.
+
+        Write failures raise HomeAssistantError (out-of-range values
+        ServiceValidationError); the confirmed setpoint stays unchanged.
+        """
         temperature = kwargs.get(ATTR_TEMPERATURE)
         _LOGGER.debug("Setting target temperature %s.", temperature)
         await self._bosch_object.set_temperature(temperature)

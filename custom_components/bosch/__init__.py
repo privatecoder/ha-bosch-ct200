@@ -13,10 +13,12 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 
 from .const import (
     ACCESS_TOKEN,
+    BINARY_SENSOR,
     CLIMATE,
     COORDINATOR,
     DEVICE_ID,
     DOMAIN,
+    ENERGY,
     ENTRY_ID,
     GATEWAY,
     NUMBER,
@@ -27,13 +29,15 @@ from .const import (
     SWITCH,
     UUID,
 )
+from .energy_history import async_setup_energy_import
+from .exceptions import PointTTransientError
 from .pointt_rest_client import PointTRestClient
 from .rest_gateway_wrapper import RestGatewayWrapper
 from .services import async_register_services, async_remove_services
 
 _LOGGER = logging.getLogger(__name__)
 
-PLATFORMS = [CLIMATE, SENSOR, NUMBER, SELECT, SWITCH]
+PLATFORMS = [CLIMATE, SENSOR, BINARY_SENSOR, NUMBER, SELECT, SWITCH]
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
@@ -42,8 +46,58 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     return True
 
 
+def _update_failed(message: str, retry_after: float | None = None) -> UpdateFailed:
+    """Build UpdateFailed, attaching retry_after where HA supports it."""
+    err = UpdateFailed(message)
+    # Set as attribute (not kwarg) so older HA versions without the
+    # retry_after parameter keep working; newer ones honour it.
+    err.retry_after = retry_after
+    return err
+
+
+async def async_update_gateway(gateway: RestGatewayWrapper) -> None:
+    """Refresh the gateway for the coordinator, mapping errors for HA.
+
+    - ConfigEntryAuthFailed (confirmed credential rejection) -> reauth
+    - UpdateFailed (e.g. no valid resource in this cycle) passes through
+    - PointTTransientError (auth server 429/5xx/network) -> UpdateFailed, no reauth
+    - anything else -> UpdateFailed
+    """
+    try:
+        await gateway.update()
+    except (ConfigEntryAuthFailed, UpdateFailed):
+        raise
+    except PointTTransientError as err:
+        raise _update_failed(
+            f"Bosch cloud temporarily unavailable: {err}", err.retry_after
+        ) from err
+    except Exception as err:
+        raise _update_failed(f"Error updating gateway: {err}") from err
+
+
+def _async_repair_missing_uuid(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Repair entries created without a gateway UUID.
+
+    Older flows could store uuid=None when /gateway/uuid was missing. Such
+    entries could never load. Use the stable PointT gateway ID instead, which
+    is also what the config flow now uses for new entries.
+    """
+    if entry.data.get(UUID):
+        return
+    device_id = entry.data[DEVICE_ID]
+    _LOGGER.warning(
+        "Config entry for CT200 %s has no gateway UUID; using the gateway ID instead",
+        device_id,
+    )
+    updates: dict = {"data": {**entry.data, UUID: device_id}}
+    if not entry.unique_id:
+        updates["unique_id"] = device_id
+    hass.config_entries.async_update_entry(entry, **updates)
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up a Bosch CT200 config entry."""
+    _async_repair_missing_uuid(hass, entry)
     uuid = entry.data[UUID]
     device_id = entry.data[DEVICE_ID]
     domain_data = hass.data.setdefault(DOMAIN, {})
@@ -68,7 +122,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         refresh_token=entry.data[REFRESH_TOKEN],
         token_update_callback=update_tokens,
     )
-    gateway = RestGatewayWrapper(client=client, entry=entry)
+    gateway = RestGatewayWrapper(client=client, entry=entry, hass=hass)
 
     try:
         if not await gateway.initialize():
@@ -83,13 +137,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     async def _async_update_data() -> None:
         """Refresh the REST gateway state."""
-        try:
-            await gateway.update()
-        except ConfigEntryAuthFailed:
-            # Let the coordinator surface this so HA starts the reauth flow.
-            raise
-        except Exception as err:
-            raise UpdateFailed(f"Error updating gateway: {err}") from err
+        await async_update_gateway(gateway)
 
     coordinator = DataUpdateCoordinator(
         hass,
@@ -118,6 +166,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     async_register_services(hass, entry)
+    # Energy history -> HA long-term statistics: background task now and
+    # every 6 h; never part of (or blocking) the coordinator poll.
+    domain_data[uuid][ENERGY] = async_setup_energy_import(hass, entry, client, uuid)
     return True
 
 
