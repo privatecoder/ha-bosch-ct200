@@ -16,7 +16,7 @@ The integration is modeled-only and uses a coordinator-based, bulk-first refresh
 
 ## Requirements
 
-- Home Assistant 2025.7+
+- Home Assistant 2024.12+ (as declared in `hacs.json`)
 - Python 3.12+
 - A Bosch account that can access the CT200 through SingleKey ID / PointT
 
@@ -31,7 +31,39 @@ Install as a custom component in Home Assistant, for example via HACS or by copy
 3. Paste the redirect URL or extracted authorization code into the config flow.
 4. The integration will exchange the code and discover your CT200 gateway(s). If your account has multiple CT200 devices, you'll be asked to select one.
 
+### System profile (options)
+
+Open the integration and choose **Configure** to describe the installed equipment.
+Saving the options only changes which entities are visible; nothing is written to the
+CT200.
+
+| Option | Values | Effect in the profile view |
+|---|---|---|
+| View | Full (all entities) / System profile | Full shows everything. System profile hides entities that cannot apply to the equipment below. |
+| Domestic hot water | Automatic (from CT200) / Instantaneous (combi) / DHW storage tank / No hot water | Instantaneous hides extra DHW, its duration, the storage temperature level and thermal disinfection. *No hot water* hides all DHW entities. Automatic uses the type the CT200 reports (`hotWaterSystem`); only `instant` is recognized, storage is never inferred. A heating buffer tank is not a DHW storage tank. |
+| Who drives the room valves? | Unknown / External controller / Bosch thermostatic valves / Mixed | External hides the zone valve position (the CT200 then only controls the boiler, e.g. with Homematic IP room control). |
+| Bosch open window detection | From system profile / Supported / Not supported | Not supported hides the zone and system window detection entities. *From system profile* means not supported for external valves, supported for Bosch or mixed valves, unchanged when unknown. A third-party window contact does not count. |
+
+How entities are hidden:
+
+- Hidden entities are marked *hidden by integration* in the entity registry. They keep
+  their state, history and statistics, and stay reachable under **Settings → Entities**.
+- Entities you hid yourself are never touched. Switching back to the full view shows
+  again only what the integration hid.
+- If the CT200 does not report its DHW type at startup, DHW entities keep their current
+  visibility instead of flipping.
+- Operating modes (manual/automatic, boost, night or summer/winter switching) are not
+  part of the profile: they can change at any time and never hide entities.
+
+New installations start with the profile view; existing installations keep the full
+view until you switch.
+
 ## Upgrade notes
+
+### v0.4.0
+
+- New **system profile** options (see *Configuration*). Existing installations keep the
+  full view, so nothing changes until you opt in.
 
 ### v0.3.2
 
@@ -52,18 +84,20 @@ Install as a custom component in Home Assistant, for example via HACS or by copy
 
 ## Debugging
 
-Useful local tools live in:
+- **Diagnostics:** *Settings → Devices & Services → Bosch CT200 → Download diagnostics*
+  (tokens and identifiers are redacted).
+- **Read/write any PointT path:** actions `bosch.send_custom_get`,
+  `bosch.send_custom_put_string` and `bosch.send_custom_put_float`.
 
-- [`../debug/refresh_pointt_token.py`](../debug/refresh_pointt_token.py)
-- [`../debug/scan_all_endpoints.py`](../debug/scan_all_endpoints.py)
-- [`../debug/probe_pointt_bulk.py`](../debug/probe_pointt_bulk.py)
-
-See [`../debug/README.md`](../debug/README.md) for usage and execution order.
+The standalone PointT tools used during development (token refresh, endpoint scan, bulk
+probe) are not part of this repository.
 
 ## Development
 
-Run tests from the component directory:
+Run the tests from the repository root:
 
 ```bash
-./venv/bin/python -m pytest -q
+python3 -m venv venv
+./venv/bin/pip install homeassistant pytest pytest-asyncio
+./venv/bin/python -m pytest -q tests
 ```

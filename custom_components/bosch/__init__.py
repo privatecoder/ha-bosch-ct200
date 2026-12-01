@@ -7,6 +7,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
 from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
@@ -31,6 +32,7 @@ from .const import (
     UUID,
 )
 from .energy_history import async_setup_energy_import
+from .profile import apply_profile, rules_for_gateway
 from .exceptions import PointTTransientError
 from .pointt_rest_client import PointTRestClient
 from .rest_gateway_wrapper import RestGatewayWrapper
@@ -166,11 +168,31 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     )
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    _async_apply_profile(hass, entry)
+    # Options (system profile) only change registry visibility: re-apply
+    # without a reload. Token updates also fire this listener; re-applying
+    # is idempotent.
+    entry.async_on_unload(entry.add_update_listener(_async_entry_updated))
     async_register_services(hass, entry)
     # Energy history -> HA long-term statistics: background task now and
     # every 6 h; never part of (or blocking) the coordinator poll.
     domain_data[uuid][ENERGY] = async_setup_energy_import(hass, entry, client, uuid)
     return True
+
+
+def _async_apply_profile(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Hide or show entities according to the system profile options."""
+    uuid = entry.data[UUID]
+    data = hass.data.get(DOMAIN, {}).get(uuid)
+    if not data:
+        return
+    rules = rules_for_gateway(uuid, dict(entry.options), data[GATEWAY])
+    apply_profile(er.async_get(hass), entry.entry_id, rules)
+
+
+async def _async_entry_updated(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Re-apply the system profile after the options changed."""
+    _async_apply_profile(hass, entry)
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:

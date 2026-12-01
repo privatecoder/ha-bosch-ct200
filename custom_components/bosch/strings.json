@@ -100,5 +100,56 @@
         "name": "Maintenance request"
       }
     }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "System profile",
+        "description": "Describe the installed equipment. In the **profile view** the integration hides entities that cannot apply to this equipment (they keep recording; nothing is written to the CT200). The **full view** shows everything.\n\nDHW type reported by the CT200: **{detected_dhw}**.",
+        "data": {
+          "view": "View",
+          "dhw_system": "Domestic hot water",
+          "room_valves": "Who drives the room valves?",
+          "window_detection": "Bosch open window detection"
+        },
+        "data_description": {
+          "view": "Profile view hides irrelevant entities; full view shows all.",
+          "dhw_system": "Automatic uses the type reported by the CT200 (instantaneous = combi boiler). A heating buffer tank does not count as DHW storage.",
+          "room_valves": "External: room valves are driven by another system (e.g. Homematic IP), the CT200 only controls the boiler.",
+          "window_detection": "Works only with Bosch thermostatic valves. A third-party window contact does not count."
+        }
+      }
+    }
+  },
+  "selector": {
+    "view": {
+      "options": {
+        "full": "Full (all entities)",
+        "profile": "System profile"
+      }
+    },
+    "dhw_system": {
+      "options": {
+        "auto": "Automatic (from CT200)",
+        "instant": "Instantaneous / combi boiler",
+        "storage": "DHW storage tank",
+        "none": "No hot water"
+      }
+    },
+    "room_valves": {
+      "options": {
+        "unknown": "Unknown",
+        "external": "External controller",
+        "bosch": "Bosch thermostatic valves",
+        "mixed": "Mixed"
+      }
+    },
+    "window_detection": {
+      "options": {
+        "from_profile": "From system profile",
+        "supported": "Supported",
+        "unsupported": "Not supported"
+      }
+    }
   }
 }

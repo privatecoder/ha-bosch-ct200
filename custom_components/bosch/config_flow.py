@@ -10,10 +10,24 @@ import logging
 import aiohttp
 import voluptuous as vol
 from homeassistant import config_entries
+from homeassistant.core import callback
 from homeassistant.exceptions import ConfigEntryAuthFailed
+from homeassistant.helpers import selector
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
-from .const import ACCESS_TOKEN, DEVICE_ID, DOMAIN, REFRESH_TOKEN, UUID
+from .const import ACCESS_TOKEN, DEVICE_ID, DOMAIN, GATEWAY, REFRESH_TOKEN, UUID
+from .profile import (
+    DHW_SYSTEM_OPTIONS,
+    NEW_ENTRY_OPTIONS,
+    OPT_DHW_SYSTEM,
+    OPT_ROOM_VALVES,
+    OPT_VIEW,
+    OPT_WINDOW_DETECTION,
+    ROOM_VALVES_OPTIONS,
+    VIEW_OPTIONS,
+    WINDOW_DETECTION_OPTIONS,
+    profile_options,
+)
 from .exceptions import PointTTransientError
 
 _LOGGER = logging.getLogger(__name__)
@@ -24,6 +38,12 @@ class BoschFlowHandler(config_entries.ConfigFlow):
 
     VERSION = 1
     CONNECTION_CLASS = config_entries.CONN_CLASS_CLOUD_POLL
+
+    @staticmethod
+    @callback
+    def async_get_options_flow(config_entry):
+        """Return the options flow (system profile)."""
+        return BoschOptionsFlow()
 
     def __init__(self) -> None:
         """Initialize the OAuth2-only config flow."""
@@ -176,6 +196,7 @@ class BoschFlowHandler(config_entries.ConfigFlow):
                 ACCESS_TOKEN: self._pending_access_token,
                 REFRESH_TOKEN: self._pending_refresh_token,
             },
+            options=dict(NEW_ENTRY_OPTIONS),
         )
 
     def _build_code_challenge(self) -> str:
@@ -406,6 +427,66 @@ class BoschFlowHandler(config_entries.ConfigFlow):
             return self._show_gateway_selection_form(
                 errors={"base": self._map_request_error(err)}
             )
+
+
+class BoschOptionsFlow(config_entries.OptionsFlow):
+    """System profile: equipment facts and the entity view.
+
+    Saving only changes entity visibility in the entity registry; nothing is
+    written to the Bosch device.
+    """
+
+    async def async_step_init(self, user_input=None):
+        """Show and store the system profile."""
+        if user_input is not None:
+            return self.async_create_entry(data={**self.config_entry.options, **user_input})
+
+        current = profile_options(dict(self.config_entry.options))
+        detected = self._detected_dhw_system()
+
+        def _select(key, options):
+            return selector.SelectSelector(
+                selector.SelectSelectorConfig(
+                    options=options,
+                    translation_key=key,
+                    mode=selector.SelectSelectorMode.DROPDOWN,
+                )
+            )
+
+        schema = vol.Schema(
+            {
+                vol.Required(OPT_VIEW, default=current[OPT_VIEW]): _select(
+                    OPT_VIEW, VIEW_OPTIONS
+                ),
+                vol.Required(OPT_DHW_SYSTEM, default=current[OPT_DHW_SYSTEM]): _select(
+                    OPT_DHW_SYSTEM, DHW_SYSTEM_OPTIONS
+                ),
+                vol.Required(OPT_ROOM_VALVES, default=current[OPT_ROOM_VALVES]): _select(
+                    OPT_ROOM_VALVES, ROOM_VALVES_OPTIONS
+                ),
+                vol.Required(
+                    OPT_WINDOW_DETECTION, default=current[OPT_WINDOW_DETECTION]
+                ): _select(OPT_WINDOW_DETECTION, WINDOW_DETECTION_OPTIONS),
+            }
+        )
+        return self.async_show_form(
+            step_id="init",
+            data_schema=schema,
+            description_placeholders={"detected_dhw": detected or "-"},
+        )
+
+    def _detected_dhw_system(self) -> str | None:
+        """Return the hotWaterSystem value(s) the CT200 currently reports."""
+        data = self.hass.data.get(DOMAIN, {}).get(self.config_entry.data.get(UUID), {})
+        gateway = data.get(GATEWAY) if isinstance(data, dict) else None
+        if gateway is None:
+            return None
+        values = [
+            str(dhw.hot_water_system)
+            for dhw in getattr(gateway, "dhw_circuits", [])
+            if getattr(dhw, "hot_water_system", None)
+        ]
+        return ", ".join(values) or None
 
 
 config_entries.HANDLERS.register(DOMAIN)(BoschFlowHandler)

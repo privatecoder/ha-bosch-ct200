@@ -943,8 +943,8 @@ def _load_bosch_config_flow_runtime_module():
                 "description_placeholders": description_placeholders or {},
             }
 
-        def async_create_entry(self, *, title, data):
-            return {"type": "create_entry", "title": title, "data": data}
+        def async_create_entry(self, *, title, data, options=None):
+            return {"type": "create_entry", "title": title, "data": data, "options": options}
 
         def async_abort(self, *, reason):
             return {"type": "abort", "reason": reason}
@@ -993,6 +993,7 @@ def _load_bosch_config_flow_runtime_module():
             ACCESS_TOKEN="access_token",
             DEVICE_ID="device_id",
             DOMAIN="bosch",
+            GATEWAY="gateway",
             REFRESH_TOKEN="refresh_token",
             UUID="uuid",
         ),
@@ -1021,6 +1022,8 @@ def _load_bosch_config_flow_runtime_module():
             "homeassistant.helpers.aiohttp_client",
             async_get_clientsession=MagicMock(return_value=object()),
         ),
+        "homeassistant.helpers.selector": MagicMock(),
+        "homeassistant.helpers.entity_registry": MagicMock(),
         "voluptuous": _module_with_attrs(
             "voluptuous",
             In=lambda value: value,
@@ -1031,6 +1034,13 @@ def _load_bosch_config_flow_runtime_module():
     }
 
     with patch.dict(sys.modules, fake_modules):
+        profile_path = config_flow_path.parent / "profile.py"
+        profile_spec = importlib.util.spec_from_file_location(
+            "custom_components.bosch.profile", profile_path
+        )
+        profile_module = importlib.util.module_from_spec(profile_spec)
+        sys.modules["custom_components.bosch.profile"] = profile_module
+        profile_spec.loader.exec_module(profile_module)
         spec = importlib.util.spec_from_file_location(module_name, config_flow_path)
         module = importlib.util.module_from_spec(spec)
         sys.modules[module_name] = module
@@ -1174,8 +1184,12 @@ async def test_flow_falls_back_to_device_id_when_uuid_is_none():
 async def test_setup_entry_repairs_entry_without_uuid(bad_uuid):
     """Existing entries with an empty uuid are repaired instead of failing to load."""
     module = _load_bosch_init_runtime_module()
+    module._async_apply_profile = MagicMock()
     entry = SimpleNamespace(
         entry_id="entry-1",
+        options={},
+        add_update_listener=MagicMock(),
+        async_on_unload=MagicMock(),
         unique_id=None,
         data={
             "device_id": "123456789",
@@ -1219,8 +1233,12 @@ async def test_setup_entry_repairs_entry_without_uuid(bad_uuid):
 async def test_setup_entry_keeps_existing_valid_uuid():
     """Entries with a real UUID are left untouched."""
     module = _load_bosch_init_runtime_module()
+    module._async_apply_profile = MagicMock()
     entry = SimpleNamespace(
         entry_id="entry-1",
+        options={},
+        add_update_listener=MagicMock(),
+        async_on_unload=MagicMock(),
         unique_id="uuid-real",
         data={
             "device_id": "123456789",
@@ -1530,8 +1548,12 @@ async def test_select_gateway_returns_to_login_when_token_is_revoked():
 @pytest.mark.asyncio
 async def test_setup_entry_starts_energy_import_after_platforms():
     module = _load_bosch_init_runtime_module()
+    module._async_apply_profile = MagicMock()
     entry = SimpleNamespace(
         entry_id="entry-1",
+        options={},
+        add_update_listener=MagicMock(),
+        async_on_unload=MagicMock(),
         unique_id="uuid-real",
         data={"device_id": "123456789", "uuid": "uuid-real", "access_token": "a", "refresh_token": "r"},
     )
@@ -1561,6 +1583,10 @@ async def test_setup_entry_starts_energy_import_after_platforms():
 
     module.async_setup_energy_import.assert_called_once_with(hass, entry, client, "uuid-real")
     assert order == ["platforms", "energy"]
+    # System profile is applied after the platforms registered their entities,
+    # and re-applied (no reload) when the options change.
+    module._async_apply_profile.assert_called_once_with(hass, entry)
+    entry.add_update_listener.assert_called_once_with(module._async_entry_updated)
     assert hass.data["bosch"]["uuid-real"]["energy"] == "importer"
     assert "binary_sensor" in module.PLATFORMS
 

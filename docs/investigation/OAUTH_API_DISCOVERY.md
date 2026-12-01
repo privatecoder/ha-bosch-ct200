@@ -28,8 +28,12 @@ The CT200 / EasyControl path in this repository uses Bosch SingleKey OAuth2 plus
 
 - Parent resources often return `refEnum` containers with `references`
 - Live values are typically returned by leaf endpoints
-- Canonical rediscovery tool:
-  [`../../debug/scan_all_endpoints.py`](../../debug/scan_all_endpoints.py)
+- Leaf payloads may carry `writeable`, `used`, `available`, `minValue`, `maxValue` and
+  `stepSize`. The flags are incomplete and sometimes contradict the device's behaviour,
+  so the integration does not filter entities by them. Example: the zone's effective
+  setpoint `temperatureHeatingSetpoint` is read-only (`writeable: 0`). Setpoints are
+  written to `manualTemperatureHeating` (manual mode) or
+  `clockOverride/temperatureHeating` (automatic mode).
 
 ### Bulk Polling
 
@@ -48,6 +52,6 @@ This path appears in discovery but returned `403 Forbidden` in direct testing an
 
 ## Related Tools
 
-- [`../../debug/refresh_pointt_token.py`](../../debug/refresh_pointt_token.py)
-- [`../../debug/scan_all_endpoints.py`](../../debug/scan_all_endpoints.py)
-- [`../../debug/probe_pointt_bulk.py`](../../debug/probe_pointt_bulk.py)
+The token refresh, endpoint scan and bulk probe tools used for this discovery are not
+part of this repository. Inside Home Assistant, `bosch.send_custom_get` reads any
+PointT path with the integration's own session.

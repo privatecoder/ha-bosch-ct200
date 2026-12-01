@@ -100,5 +100,56 @@
         "name": "Wartungsanforderung"
       }
     }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Anlagenprofil",
+        "description": "Beschreibe die vorhandene Ausstattung. In der **Profilansicht** blendet die Integration Entitäten aus, die für diese Ausstattung nicht gelten (sie zeichnen weiter auf; an den CT200 wird nichts geschrieben). Die **vollständige Ansicht** zeigt alles.\n\nVom CT200 gemeldete Warmwasser-Bauart: **{detected_dhw}**.",
+        "data": {
+          "view": "Ansicht",
+          "dhw_system": "Warmwasserbereitung",
+          "room_valves": "Wer regelt die Raumventile?",
+          "window_detection": "Bosch-Fenstererkennung"
+        },
+        "data_description": {
+          "view": "Die Profilansicht blendet nicht zutreffende Entitäten aus, die vollständige Ansicht zeigt alle.",
+          "dhw_system": "Automatisch nutzt die vom CT200 gemeldete Bauart (Durchlauf = Kombigerät). Ein Heizungs-Pufferspeicher zählt nicht als Warmwasserspeicher.",
+          "room_valves": "Extern: Die Raumventile regelt ein anderes System (z. B. Homematic IP), der CT200 führt nur den Kessel.",
+          "window_detection": "Funktioniert nur mit Bosch-Thermostatventilen. Ein Fensterkontakt eines anderen Systems zählt nicht."
+        }
+      }
+    }
+  },
+  "selector": {
+    "view": {
+      "options": {
+        "full": "Vollständig (alle Entitäten)",
+        "profile": "Anlagenprofil"
+      }
+    },
+    "dhw_system": {
+      "options": {
+        "auto": "Automatisch (vom CT200)",
+        "instant": "Durchlauf / Kombigerät",
+        "storage": "Warmwasserspeicher",
+        "none": "Kein Warmwasser"
+      }
+    },
+    "room_valves": {
+      "options": {
+        "unknown": "Unbekannt",
+        "external": "Externer Regler",
+        "bosch": "Bosch-Thermostatventile",
+        "mixed": "Gemischt"
+      }
+    },
+    "window_detection": {
+      "options": {
+        "from_profile": "Aus Anlagenprofil",
+        "supported": "Unterstützt",
+        "unsupported": "Nicht unterstützt"
+      }
+    }
   }
 }

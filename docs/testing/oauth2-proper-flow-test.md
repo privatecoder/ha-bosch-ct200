@@ -1,5 +1,9 @@
 # Testing OAuth2 with AbstractOAuth2FlowHandler
 
+> **Historical.** This experiment is closed: the integration uses the manual browser
+> flow (see the README). The test module `config_flow_oauth2_test.py` referenced below
+> no longer exists.
+
 This document explains how to test the proper OAuth2 implementation using Home Assistant's built-in OAuth2 system.
 
 ## What We're Testing
