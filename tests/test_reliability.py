@@ -392,7 +392,14 @@ async def test_climate_rejected_put_raises_and_keeps_target():
     """Climate set_temperature surfaces the failure and keeps the confirmed setpoint."""
     wrapper, client, _, _ = _make_wrapper()
     zone = RestZone(client=client, zone_id="zn1", device_id="123456789", gateway_wrapper=wrapper)
-    await _seed(wrapper, {ZONE_TEMP: 19.0, "/zones/zn1/temperatureHeatingSetpoint": 21.5})
+    await _seed(
+        wrapper,
+        {
+            ZONE_TEMP: 19.0,
+            "/zones/zn1/temperatureHeatingSetpoint": 21.5,
+            "/zones/zn1/userMode": "manual",
+        },
+    )
     await zone.update()
     coordinator = _coordinator()
     climate = RestBoschThermostat(coordinator, MagicMock(), "uuid-1", zone, wrapper)
@@ -405,6 +412,59 @@ async def test_climate_rejected_put_raises_and_keeps_target():
     assert climate.target_temperature == 21.5
     assert wrapper.get_cached_resource("/zones/zn1/temperatureHeatingSetpoint")["value"] == 21.5
     coordinator.async_request_refresh.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("user_mode", "expected_path", "attribute"),
+    [
+        ("manual", "/zones/zn1/manualTemperatureHeating", "manual_temp_heating"),
+        ("automatic", "/zones/zn1/clockOverride/temperatureHeating", "clock_override_temp"),
+    ],
+)
+async def test_climate_writes_mode_specific_setpoint(user_mode, expected_path, attribute):
+    """The effective setpoint is read-only; writes go to the mode's own setpoint."""
+    wrapper, client, _, _ = _make_wrapper()
+    zone = RestZone(client=client, zone_id="zn1", device_id="123456789", gateway_wrapper=wrapper)
+    await _seed(
+        wrapper,
+        {
+            ZONE_TEMP: 19.0,
+            "/zones/zn1/temperatureHeatingSetpoint": 21.5,
+            "/zones/zn1/userMode": user_mode,
+        },
+    )
+    await zone.update()
+    coordinator = _coordinator()
+    climate = RestBoschThermostat(coordinator, MagicMock(), "uuid-1", zone, wrapper)
+
+    await climate.async_set_temperature(temperature=22.0)
+
+    client.set_resource.assert_awaited_once()
+    assert client.set_resource.await_args.args[:2] == (expected_path, 22.0)
+    assert zone.target_temperature == 22.0
+    assert getattr(zone, attribute) == 22.0
+    coordinator.async_request_refresh.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("user_mode", ["off", None])
+async def test_climate_set_temperature_rejected_when_off_or_mode_unknown(user_mode):
+    """Without a writable mode the write is a validation error, nothing is sent."""
+    wrapper, client, _, _ = _make_wrapper()
+    zone = RestZone(client=client, zone_id="zn1", device_id="123456789", gateway_wrapper=wrapper)
+    seed = {ZONE_TEMP: 19.0, "/zones/zn1/temperatureHeatingSetpoint": 21.5}
+    if user_mode is not None:
+        seed["/zones/zn1/userMode"] = user_mode
+    await _seed(wrapper, seed)
+    await zone.update()
+    climate = RestBoschThermostat(_coordinator(), MagicMock(), "uuid-1", zone, wrapper)
+
+    with pytest.raises(ServiceValidationError):
+        await climate.async_set_temperature(temperature=22.0)
+
+    client.set_resource.assert_not_awaited()
+    assert zone.target_temperature == 21.5
 
 
 @pytest.mark.asyncio
