@@ -256,6 +256,9 @@ class RestGatewayWrapper:
             raise ValueError("Invalid config entry: missing uuid or device_id")
         self._zones = {}
         self._resource_cache: dict[str, Any] = {}
+        # One lock per zone: serializes local writes to a zone's mode and
+        # setpoints (climate, numbers, custom PUT service).
+        self._zone_locks: dict[str, asyncio.Lock] = {}
         self._bulk_blacklist: set[str] = set(self.BULK_BLACKLIST)
         # Monotonic time of the last *validly received* payload per path.
         # Optimistic writes never touch this.
@@ -711,6 +714,18 @@ class RestGatewayWrapper:
         except Exception as err:  # pylint: disable=broad-except
             _LOGGER.error("Could not start reauth for %s: %s", self.device_id, err)
 
+    def zone_lock(self, zone_id: str) -> asyncio.Lock:
+        """Return the command lock of a zone."""
+        return self._zone_locks.setdefault(zone_id, asyncio.Lock())
+
+    @staticmethod
+    def _zone_of_path(path: str) -> str | None:
+        """Return the zone ID of a /zones/<id>/... path, else None."""
+        parts = path.split("/")
+        if len(parts) >= 4 and parts[0] == "" and parts[1] == "zones" and parts[2]:
+            return parts[2]
+        return None
+
     async def read_resource_live(self, path: str) -> dict[str, Any] | None:
         """Read one resource directly from the Bosch cloud, bypassing the cache.
 
@@ -741,9 +756,19 @@ class RestGatewayWrapper:
             ) from err
         except aiohttp.ClientError as err:
             raise HomeAssistantError(f"Reading {path} failed: network error ({err})") from err
+        except ValueError as err:
+            # Truncated/invalid JSON body (json.JSONDecodeError is a ValueError).
+            raise HomeAssistantError(
+                f"Reading {path} failed: invalid response from Bosch cloud ({err})"
+            ) from err
 
-    async def set_resource_value(self, path: str, value: Any) -> bool:
+    async def set_resource_value(
+        self, path: str, value: Any, *, zone_lock_held: bool = False
+    ) -> bool:
         """Write a value and optimistically update the local cache.
+
+        Writes below /zones/<id>/ take that zone's command lock, unless the
+        caller already holds it (`zone_lock_held=True`, used by RestZone).
 
         The optimistic cache value does not count as validly received, so it
         never refreshes a path's freshness timestamp.
@@ -757,6 +782,14 @@ class RestGatewayWrapper:
                 cache keeps the last confirmed value in that case. Rejected
                 credentials additionally start the reauth flow.
         """
+        zone_id = self._zone_of_path(path)
+        if zone_id is not None and not zone_lock_held:
+            async with self.zone_lock(zone_id):
+                return await self._set_resource_value(path, value)
+        return await self._set_resource_value(path, value)
+
+    async def _set_resource_value(self, path: str, value: Any) -> bool:
+        """Write without locking; see set_resource_value."""
         try:
             result = await self.client.set_resource(path, value)
         except ConfigEntryAuthFailed as err:

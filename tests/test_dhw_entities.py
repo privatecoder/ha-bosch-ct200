@@ -274,3 +274,32 @@ async def test_dhw_number_step_grid(number_type, value, valid):
         with pytest.raises(ServiceValidationError):
             await numbers[number_type].async_set_native_value(value)
         client.set_resource.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_migration_keeps_enabled_state_despite_disable_new_entities(registry_hass):
+    """HA's 'disable new entities' preference must not disable an enabled entity."""
+    registry = er.async_get(registry_hass)
+    registry_hass.config_entries = MagicMock()
+    entry = MagicMock()
+    entry.entry_id = "entry-1"
+    entry.pref_disable_new_entities = True
+    old = _old_number(registry)
+    assert old.disabled_by is None
+
+    time_platform._migrate_number_entity(registry, entry, UID)
+
+    new = registry.async_get(registry.async_get_entity_id(TIME, DOMAIN, UID))
+    assert new.disabled_by is None
+
+
+@pytest.mark.asyncio
+async def test_migration_keeps_aliases_container(registry_hass):
+    registry = er.async_get(registry_hass)
+    old = _old_number(registry, aliases={"Legionellen", "Desinfektion"})
+
+    time_platform._migrate_number_entity(registry, None, UID)
+
+    new = registry.async_get(registry.async_get_entity_id(TIME, DOMAIN, UID))
+    assert type(new.aliases) is type(old.aliases)
+    assert new.aliases == old.aliases
