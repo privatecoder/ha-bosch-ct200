@@ -67,6 +67,7 @@ class RestBoschThermostat(BoschCoordinatorEntity, ClimateEntity):
         # Main path: the climate entity is available while the measured room
         # temperature is fresh (other zone paths may lag behind).
         self._source_path = resolve_source_path(bosch_object, "current_temp")
+        self._target_source_path = resolve_source_path(bosch_object, "target_temperature")
         self._attr_name = f"{self._name_prefix}{bosch_object.name}"
         # Initialise state from the bosch_object so the entity is ready before
         # the first coordinator refresh.
@@ -110,7 +111,15 @@ class RestBoschThermostat(BoschCoordinatorEntity, ClimateEntity):
 
     @property
     def target_temperature(self):
-        """Return the temperature we try to reach."""
+        """Return the temperature we try to reach.
+
+        Unknown while the effective setpoint path is stale, so an old value is
+        never mistaken for the confirmation of a new command.
+        """
+        if self._target_source_path is not None:
+            is_path_fresh = getattr(self._gateway, "is_path_fresh", None)
+            if callable(is_path_fresh) and not is_path_fresh(self._target_source_path):
+                return None
         return self._target_temperature
 
     @property

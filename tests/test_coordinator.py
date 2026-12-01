@@ -294,6 +294,7 @@ async def test_rest_zone_set_ha_mode_writes_user_mode():
     gateway_wrapper.set_resource_value.assert_awaited_once_with(
         "/zones/zn1/userMode",
         "automatic",
+        zone_lock_held=True,
     )
     assert zone.hvac_mode == "auto"
 

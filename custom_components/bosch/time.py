@@ -66,12 +66,16 @@ def _migrate_number_entity(registry, config_entry, unique_id: str) -> None:
         )
         registry.async_update_entity(
             new.entity_id,
+            # HA may apply "disable new entities" on creation; keep the old state.
+            disabled_by=old.disabled_by,
+            hidden_by=old.hidden_by,
             name=old.name,
             icon=old.icon,
             area_id=old.area_id,
-            labels=set(old.labels),
-            aliases=set(old.aliases),
-            categories=dict(old.categories),
+            labels=old.labels.copy(),
+            # Copy keeps the container type (ordered on newer HA versions).
+            aliases=old.aliases.copy(),
+            categories=old.categories.copy(),
         )
         _LOGGER.warning(
             "%s is now the time entity %s (set it with time.set_value); update "

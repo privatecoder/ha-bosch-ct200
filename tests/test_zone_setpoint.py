@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -196,3 +197,98 @@ async def test_commands_for_one_zone_are_serialized():
     await asyncio.gather(first, second)
 
     assert order == ["read", MANUAL, MODE]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("hvac_mode", [None, "heat", "auto"])
+async def test_off_grid_temperature_rejected_before_any_write(hvac_mode):
+    """22.25 °C is off the 0.5 K grid: no mode change, no setpoint write."""
+    climate, zone, client, _ = await _climate("automatic")
+    client.get_resource = AsyncMock(return_value={"value": "automatic"})
+    kwargs = {"temperature": 22.25}
+    if hvac_mode is not None:
+        kwargs["hvac_mode"] = hvac_mode
+
+    with pytest.raises(ServiceValidationError):
+        await climate.async_set_temperature(**kwargs)
+
+    client.set_resource.assert_not_awaited()
+    client.get_resource.assert_not_awaited()
+    assert zone.hvac_mode == "auto"
+
+    await climate.async_set_temperature(temperature=22.5, hvac_mode="heat")
+    assert _writes(client) == [(MODE, "manual"), (MANUAL, 22.5)]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("path", [MODE, MANUAL, OVERRIDE])
+async def test_other_zone_writes_wait_for_running_climate_command(path):
+    """Numbers and the custom PUT service (wrapper writes) share the zone lock."""
+    climate, zone, client, _ = await _climate("manual")
+    wrapper = climate._gateway
+    release = asyncio.Event()
+    order = []
+
+    async def _slow_read(_path):
+        order.append("read")
+        await release.wait()
+        return {"value": "manual"}
+
+    async def _write(p, value):
+        order.append((p, value))
+        return True
+
+    client.get_resource = AsyncMock(side_effect=_slow_read)
+    client.set_resource = AsyncMock(side_effect=_write)
+
+    first = asyncio.create_task(climate.async_set_temperature(temperature=22.0))
+    await asyncio.sleep(0)
+    second = asyncio.create_task(wrapper.set_resource_value(path, "automatic"))
+    # A write outside the zone is not blocked.
+    await wrapper.set_resource_value("/system/awayMode/enabled", "false")
+    await asyncio.sleep(0)
+    assert order == ["read", ("/system/awayMode/enabled", "false")]
+    release.set()
+    await asyncio.gather(first, second)
+
+    assert order[2:] == [(MANUAL, 22.0), (path, "automatic")]
+
+
+@pytest.mark.asyncio
+async def test_invalid_json_on_live_read_is_home_assistant_error():
+    climate, _, client, _ = await _climate("manual")
+    client.get_resource = AsyncMock(side_effect=json.JSONDecodeError("Expecting value", "{", 1))
+
+    with pytest.raises(HomeAssistantError, match="invalid response") as exc:
+        await climate.async_set_temperature(temperature=22.0)
+
+    assert not isinstance(exc.value, ServiceValidationError)
+    client.set_resource.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_stale_effective_setpoint_is_unknown():
+    """An effective setpoint past its freshness window is not shown as current."""
+    wrapper, client, state, clock = _make_wrapper()
+    zone = RestZone(client=client, zone_id="zn1", device_id="101426422", gateway_wrapper=wrapper)
+    await _seed(wrapper, {ZONE_TEMP: 19.0, EFFECTIVE: 21.5, MODE: "manual"})
+    await zone.update()
+    climate = RestBoschThermostat(_coordinator(), MagicMock(), "uuid-1", zone, wrapper)
+    assert climate.target_temperature == 21.5
+
+    clock.advance(wrapper.stale_after_for(EFFECTIVE) + 1)
+    await _seed(wrapper, {ZONE_TEMP: 19.5, MODE: "manual"})
+    await zone.update()
+    climate.async_write_ha_state = MagicMock()
+    climate._handle_coordinator_update()
+
+    assert not wrapper.is_path_fresh(EFFECTIVE)
+    assert climate.target_temperature is None
+    # The fresh room temperature stays usable.
+    assert climate.available is True
+    assert climate.current_temperature == 19.5
+
+    await _seed(wrapper, {ZONE_TEMP: 19.5, EFFECTIVE: 22.0, MODE: "manual"})
+    await zone.update()
+    climate._handle_coordinator_update()
+    assert climate.target_temperature == 22.0

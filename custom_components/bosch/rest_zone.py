@@ -71,8 +71,12 @@ class RestZone:
         self.zone_id = zone_id
         self.device_id = device_id
         self.attr_id = f"/zones/{zone_id}"  # Used by climate platform for naming
-        # Serializes local mode/setpoint commands for this zone.
-        self._command_lock = asyncio.Lock()
+        # Serializes local mode/setpoint commands for this zone. Shared with
+        # the gateway wrapper so number entities and the custom PUT service
+        # wait for a running climate command.
+        lock = getattr(gateway_wrapper, "zone_lock", None)
+        lock = lock(zone_id) if callable(lock) else None
+        self._command_lock = lock if isinstance(lock, asyncio.Lock) else asyncio.Lock()
 
         # Zone data cache
         self._data: dict[str, Any] = {}
@@ -461,7 +465,8 @@ class RestZone:
         wrapper (tests/tools) and treats a falsy result as failure.
         """
         if self._gateway_wrapper is not None:
-            await self._gateway_wrapper.set_resource_value(path, value)
+            # Callers hold self._command_lock (the wrapper's zone lock).
+            await self._gateway_wrapper.set_resource_value(path, value, zone_lock_held=True)
             return
         if not await self.client.set_resource(path, value):
             raise HomeAssistantError(f"Writing {path} failed: rejected by Bosch cloud")
@@ -473,6 +478,8 @@ class RestZone:
         "heat": ("manualTemperatureHeating", "_manual_temp_heating"),
         "auto": ("clockOverride/temperatureHeating", "_clock_override_temp"),
     }
+    # Both writable setpoints declare stepSize 0.5 (PointT metadata).
+    SETPOINT_STEP = 0.5
     HA_TO_API_MODE = {
         "heat": "manual",
         "auto": "automatic",
@@ -533,6 +540,12 @@ class RestZone:
             raise ServiceValidationError(
                 f"Temperature {temperature} is outside the allowed range "
                 f"{self.min_temp}-{self.max_temp} °C for zone {self.zone_id}"
+            )
+        steps = temperature / self.SETPOINT_STEP
+        if abs(steps - round(steps)) > 1e-6:
+            raise ServiceValidationError(
+                f"Temperature {temperature} is not a multiple of "
+                f"{self.SETPOINT_STEP} °C for zone {self.zone_id}"
             )
         if hvac_mode is not None:
             self._validate_mode(hvac_mode)
