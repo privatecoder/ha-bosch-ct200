@@ -105,7 +105,7 @@
     "step": {
       "init": {
         "title": "Entities",
-        "description": "Choose which optional entities the integration creates. Entities of unselected groups are not created and their values are not polled; selecting a group again restores the entities with their previous entity IDs. Nothing is written to the CT200.\n\nDHW type reported by the CT200: **{detected_dhw}** (`instant` = combi boiler).",
+        "description": "Choose which optional entities the integration creates. Entities of unselected groups are not created and their values are not polled; selecting a group again restores the entities with their previous entity IDs (if still free). Nothing is written to the CT200.\n\nDHW type reported by the CT200: **{detected_dhw}** (`instant` = combi boiler).",
         "data": {
           "preset": "Preset"
         }
@@ -119,7 +119,7 @@
       },
       "confirm": {
         "title": "Confirm",
-        "description": "Saving reloads the integration.\n\n**Entities that will be removed** (history is kept; they come back with the same entity ID when the group is selected again):\n\n{removed}\n\n**Groups that will be added:** {added}"
+        "description": "Saving reloads the integration.\n\n**Entities that will be removed** (history is kept; they come back with the same entity ID when the group is selected again, if that ID is still free):\n\n{removed}\n\n**Groups that will be added:** {added}"
       }
     }
   },

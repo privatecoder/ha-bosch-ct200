@@ -295,3 +295,38 @@ async def test_stale_dhw_type_not_shown_as_current(registry_hass):
     registry_hass.data[DOMAIN] = {U: {GATEWAY: gateway}}
     result = await _flow(registry_hass, {}).async_step_init()
     assert result["description_placeholders"] == {"detected_dhw": "–"}
+
+
+@pytest.mark.asyncio
+async def test_old_home_assistant_keeps_registry_entries(registry_hass, monkeypatch):
+    """Without HA's restore (before 2025.7) nothing is removed from the registry."""
+    registry = er.async_get(registry_hass)
+    temp_high = _register(registry, "number", f"{U}dhw1_temp_high")
+    monkeypatch.setattr(integration, "MAJOR_VERSION", 2025)
+    monkeypatch.setattr(integration, "MINOR_VERSION", 6)
+    entry = SimpleNamespace(
+        entry_id="entry-1", data={"uuid": U}, options={"preset": "combi_external_rooms"}
+    )
+
+    integration._async_remove_out_of_scope_entities(registry_hass, entry)
+
+    assert registry.async_get(temp_high.entity_id) is not None
+
+
+@pytest.mark.asyncio
+async def test_preview_for_entry_without_uuid_uses_gateway_id(registry_hass):
+    registry = er.async_get(registry_hass)
+    temp_high = _register(registry, "number", "123456789dhw1_temp_high")
+    registry_hass.data[DOMAIN] = {}
+    entry = SimpleNamespace(
+        options={"preset": "all"}, data={"uuid": None, "device_id": "123456789"}, entry_id="entry-1"
+    )
+
+    class _Flow(BoschOptionsFlow):
+        config_entry = entry
+
+    flow = _Flow()
+    flow.hass = registry_hass
+    await flow.async_step_init({"preset": "combi_external_rooms"})
+    result = await flow.async_step_groups({"groups": PRESETS["combi_external_rooms"]})
+    assert temp_high.entity_id in result["description_placeholders"]["removed"]

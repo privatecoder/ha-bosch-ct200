@@ -4,6 +4,7 @@ from __future__ import annotations
 import logging
 
 from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import MAJOR_VERSION, MINOR_VERSION
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
 from homeassistant.helpers import device_registry as dr
@@ -181,12 +182,25 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 OPTIONS_APPLIED = "options_applied"
 
 
+# Home Assistant restores entity ID and settings of re-created entities from
+# its deleted entries only since 2025.7; older versions would lose them.
+RESTORE_MIN_VERSION = (2025, 7)
+
+
 def _async_remove_out_of_scope_entities(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """Remove registry entries of feature groups that are not selected.
 
     Home Assistant keeps them as deleted entries and restores entity ID and
-    settings when the group is selected again.
+    settings when the group is selected again (HA 2025.7+; on older versions
+    the entries are kept, the entities are just not created).
     """
+    if (MAJOR_VERSION, MINOR_VERSION) < RESTORE_MIN_VERSION:
+        _LOGGER.warning(
+            "Home Assistant older than %s.%s: registry entries of unselected "
+            "feature groups are kept",
+            *RESTORE_MIN_VERSION,
+        )
+        return
     uuid = entry.data[UUID]
     options = dict(entry.options)
     registry = er.async_get(hass)

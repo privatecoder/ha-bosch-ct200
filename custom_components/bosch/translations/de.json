@@ -105,7 +105,7 @@
     "step": {
       "init": {
         "title": "Entitäten",
-        "description": "Wähle, welche optionalen Entitäten die Integration anlegt. Entitäten nicht gewählter Gruppen werden nicht angelegt und ihre Werte nicht abgefragt; wird eine Gruppe wieder gewählt, kommen die Entitäten mit ihrer bisherigen Entity-ID zurück. An den CT200 wird nichts geschrieben.\n\nVom CT200 gemeldete Warmwasser-Bauart: **{detected_dhw}** (`instant` = Kombigerät).",
+        "description": "Wähle, welche optionalen Entitäten die Integration anlegt. Entitäten nicht gewählter Gruppen werden nicht angelegt und ihre Werte nicht abgefragt; wird eine Gruppe wieder gewählt, kommen die Entitäten mit ihrer bisherigen Entity-ID zurück (sofern frei). An den CT200 wird nichts geschrieben.\n\nVom CT200 gemeldete Warmwasser-Bauart: **{detected_dhw}** (`instant` = Kombigerät).",
         "data": {
           "preset": "Voreinstellung"
         }
@@ -119,7 +119,7 @@
       },
       "confirm": {
         "title": "Bestätigen",
-        "description": "Beim Speichern wird die Integration neu geladen.\n\n**Entitäten, die entfernt werden** (der Verlauf bleibt; bei erneuter Auswahl kommen sie mit derselben Entity-ID zurück):\n\n{removed}\n\n**Gruppen, die hinzukommen:** {added}"
+        "description": "Beim Speichern wird die Integration neu geladen.\n\n**Entitäten, die entfernt werden** (der Verlauf bleibt; bei erneuter Auswahl kommen sie mit derselben Entity-ID zurück, sofern diese noch frei ist):\n\n{removed}\n\n**Gruppen, die hinzukommen:** {added}"
       }
     }
   },

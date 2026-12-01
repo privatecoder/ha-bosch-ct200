@@ -516,7 +516,10 @@ class BoschOptionsFlow(config_entries.OptionsFlow):
         old_groups = enabled_groups(dict(self.config_entry.options))
         new_groups = enabled_groups(new_options)
         added = [g for g in ALL_GROUPS if g in new_groups - old_groups]
-        uuid = self.config_entry.data[UUID]
+        # Same fallback as the setup repair for entries without a UUID.
+        uuid = self.config_entry.data.get(UUID) or self.config_entry.data.get(DEVICE_ID)
+        if not uuid:
+            return [], added
         registry = er.async_get(self.hass)
         removed = sorted(
             entry.entity_id
