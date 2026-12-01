@@ -15,6 +15,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity import DeviceInfo
 
 from .bosch_entity import BoschCoordinatorEntity, resolve_source_path
+from .devices import device_info_for
 from .const import (
     CLIMATE,
     COORDINATOR,
@@ -68,7 +69,8 @@ class RestBoschThermostat(BoschCoordinatorEntity, ClimateEntity):
         # temperature is fresh (other zone paths may lag behind).
         self._source_path = resolve_source_path(bosch_object, "current_temp")
         self._target_source_path = resolve_source_path(bosch_object, "target_temperature")
-        self._attr_name = f"{self._name_prefix}{bosch_object.name}"
+        # Main feature of its device: the entity is named after the device.
+        self._attr_name = None
         # Initialise state from the bosch_object so the entity is ready before
         # the first coordinator refresh.
         self._temperature_unit = UnitOfTemperature.CELSIUS
@@ -85,15 +87,7 @@ class RestBoschThermostat(BoschCoordinatorEntity, ClimateEntity):
     @property
     def device_info(self) -> DeviceInfo:
         """Get attributes about the device."""
-        return DeviceInfo(
-            identifiers={(DOMAIN, self._bosch_object.id, self._uuid)},
-            manufacturer=self._gateway.device_model,
-            model=self._gateway.device_type,
-            name=self._bosch_object.device_name,
-            sw_version=self._gateway.firmware,
-            hw_version=self._uuid,
-            via_device=(DOMAIN, self._uuid),
-        )
+        return device_info_for(self._uuid, self._gateway, self._bosch_object)
 
     # ------------------------------------------------------------------
     # Temperature / unit properties

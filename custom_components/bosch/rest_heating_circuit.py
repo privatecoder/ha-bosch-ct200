@@ -27,6 +27,9 @@ def _as_float(data: dict[str, Any] | None) -> float | None:
 class RestHeatingCircuit:
     """Heating circuit wrapper for modeled CT200 resources."""
 
+    # Device registry kind (see devices.py).
+    device_kind = "heating_circuit"
+
     # Property name -> resource path suffix below /heatingCircuits/{hc_id}.
     SOURCE_PATHS = {
         "heat_curve_max": "heatCurveMax",

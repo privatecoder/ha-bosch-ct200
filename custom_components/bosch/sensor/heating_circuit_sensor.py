@@ -10,8 +10,8 @@ from homeassistant.components.sensor import (
 from homeassistant.const import UnitOfTemperature
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
+from ..relevance import is_suppressed, relevance_attributes
 from ..bosch_entity import BoschCoordinatorEntity, BoschEntity, resolve_source_path
-from ..const import DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -115,18 +115,8 @@ class RestHeatingCircuitSensor(BoschCoordinatorEntity, BoschEntity, SensorEntity
         )
 
         # Set name
-        self._name = f"{hc.name} {name_suffix}"
+        self._name = name_suffix
         self._name_prefix = ""
-
-    @property
-    def device_name(self):
-        """Return name displayed in device_info."""
-        return self._hc.name
-
-    @property
-    def _domain_identifier(self):
-        """Return unique device identifier for this heating circuit."""
-        return {(DOMAIN, self._hc.id, self._uuid)}
 
     @property
     def enabled_default(self) -> bool:
@@ -134,9 +124,17 @@ class RestHeatingCircuitSensor(BoschCoordinatorEntity, BoschEntity, SensorEntity
         return self._is_enabled
 
     @property
+    def extra_state_attributes(self) -> dict | None:
+        """Whether the value applies in the heating circuit's current mode."""
+        return relevance_attributes("heating_circuit", self._sensor_type, self._hc, self._gateway)
+
+    @property
     def native_value(self) -> float | str | None:
         """Return the state of the sensor."""
         if not self._hc or not self._hc.update_initialized:
+            return None
+
+        if is_suppressed("heating_circuit", self._sensor_type, self._hc, self._gateway):
             return None
 
         # Get value from heating circuit

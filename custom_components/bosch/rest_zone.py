@@ -31,6 +31,9 @@ def _as_float(data: dict[str, Any] | None) -> float | None:
 class RestZone:
     """Zone wrapper for modeled CT200 resources."""
 
+    # Device registry kind (see devices.py).
+    device_kind = "zone"
+
     # Property name -> resource path suffix below /zones/{zone_id}. Used to
     # derive entity availability from the freshness of the source path.
     SOURCE_PATHS = {
@@ -130,11 +133,6 @@ class RestZone:
     def name(self) -> str:
         """Return zone name."""
         return self._name or f"Zone {self.zone_id}"
-
-    @property
-    def device_name(self) -> str:
-        """Return descriptive zone device name."""
-        return f"Heating Zone: {self.name}"
 
     @property
     def state(self) -> bool:

@@ -17,19 +17,16 @@ from homeassistant.helpers import selector
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from .const import ACCESS_TOKEN, DEVICE_ID, DOMAIN, GATEWAY, REFRESH_TOKEN, UUID
-from .profile import (
-    DHW_SYSTEM_OPTIONS,
-    NEW_ENTRY_OPTIONS,
-    OPT_DHW_SYSTEM,
-    OPT_ROOM_VALVES,
-    OPT_VIEW,
-    OPT_WINDOW_DETECTION,
-    ROOM_VALVES_OPTIONS,
-    VIEW_OPTIONS,
-    WINDOW_DETECTION_OPTIONS,
-    fresh_dhw_systems,
-    profile_hidden_entities,
-    profile_options,
+from .scope import (
+    ALL_GROUPS,
+    DEFAULT_PRESET,
+    OPT_GROUPS,
+    OPT_PRESET,
+    PRESET_CUSTOM,
+    PRESET_OPTIONS,
+    PRESETS,
+    enabled_groups,
+    is_unique_id_excluded,
 )
 from .exceptions import PointTTransientError
 
@@ -199,7 +196,6 @@ class BoschFlowHandler(config_entries.ConfigFlow):
                 ACCESS_TOKEN: self._pending_access_token,
                 REFRESH_TOKEN: self._pending_refresh_token,
             },
-            options=dict(NEW_ENTRY_OPTIONS),
         )
 
     def _build_code_challenge(self) -> str:
@@ -433,77 +429,120 @@ class BoschFlowHandler(config_entries.ConfigFlow):
 
 
 class BoschOptionsFlow(config_entries.OptionsFlow):
-    """System profile: equipment facts and the entity view.
+    """Entity scope: preset and feature groups.
 
-    Saving only changes entity visibility in the entity registry; nothing is
-    written to the Bosch device.
+    Entities of unselected groups are not created and not polled. Saving
+    reloads the integration; nothing is written to the Bosch device.
     """
 
+    def __init__(self) -> None:
+        """Initialize the flow."""
+        self._preset: str | None = None
+        self._groups: list[str] = []
+
     async def async_step_init(self, user_input=None):
-        """Show and store the system profile."""
+        """Choose a preset."""
         if user_input is not None:
-            return self.async_create_entry(data={**self.config_entry.options, **user_input})
+            self._preset = user_input[OPT_PRESET]
+            return await self.async_step_groups()
 
-        current = profile_options(dict(self.config_entry.options))
-        detected, last_confirmed = self._detected_dhw_system()
-
-        def _select(key, options):
-            return selector.SelectSelector(
-                selector.SelectSelectorConfig(
-                    options=options,
-                    translation_key=key,
-                    mode=selector.SelectSelectorMode.DROPDOWN,
-                )
-            )
-
-        schema = vol.Schema(
-            {
-                vol.Required(OPT_VIEW, default=current[OPT_VIEW]): _select(
-                    OPT_VIEW, VIEW_OPTIONS
-                ),
-                vol.Required(OPT_DHW_SYSTEM, default=current[OPT_DHW_SYSTEM]): _select(
-                    OPT_DHW_SYSTEM, DHW_SYSTEM_OPTIONS
-                ),
-                vol.Required(OPT_ROOM_VALVES, default=current[OPT_ROOM_VALVES]): _select(
-                    OPT_ROOM_VALVES, ROOM_VALVES_OPTIONS
-                ),
-                vol.Required(
-                    OPT_WINDOW_DETECTION, default=current[OPT_WINDOW_DETECTION]
-                ): _select(OPT_WINDOW_DETECTION, WINDOW_DETECTION_OPTIONS),
-            }
-        )
+        current = dict(self.config_entry.options).get(OPT_PRESET, DEFAULT_PRESET)
         return self.async_show_form(
             step_id="init",
-            data_schema=schema,
+            data_schema=vol.Schema(
+                {
+                    vol.Required(OPT_PRESET, default=current): selector.SelectSelector(
+                        selector.SelectSelectorConfig(
+                            options=PRESET_OPTIONS,
+                            translation_key=OPT_PRESET,
+                            mode=selector.SelectSelectorMode.LIST,
+                        )
+                    )
+                }
+            ),
+            description_placeholders={"detected_dhw": self._detected_dhw_system()},
+        )
+
+    async def async_step_groups(self, user_input=None):
+        """Adjust the feature groups pre-selected by the preset."""
+        if user_input is not None:
+            self._groups = [g for g in ALL_GROUPS if g in user_input.get(OPT_GROUPS, [])]
+            if sorted(self._groups) != sorted(PRESETS.get(self._preset, [])):
+                self._preset = PRESET_CUSTOM
+            return await self.async_step_confirm()
+
+        options = dict(self.config_entry.options)
+        if self._preset == PRESET_CUSTOM:
+            default = sorted(enabled_groups(options))
+        else:
+            default = list(PRESETS[self._preset])
+        return self.async_show_form(
+            step_id="groups",
+            data_schema=vol.Schema(
+                {
+                    vol.Optional(OPT_GROUPS, default=default): selector.SelectSelector(
+                        selector.SelectSelectorConfig(
+                            options=ALL_GROUPS,
+                            translation_key=OPT_GROUPS,
+                            multiple=True,
+                            mode=selector.SelectSelectorMode.LIST,
+                        )
+                    )
+                }
+            ),
+        )
+
+    async def async_step_confirm(self, user_input=None):
+        """Show what the selection removes or adds before saving."""
+        new_options = {OPT_PRESET: self._preset, OPT_GROUPS: self._groups}
+        if user_input is not None:
+            return self.async_create_entry(data=new_options)
+        removed, added = self._preview(new_options)
+        return self.async_show_form(
+            step_id="confirm",
+            data_schema=vol.Schema({}),
             description_placeholders={
-                "detected_dhw": detected,
-                "last_dhw": last_confirmed,
-                "hidden": self._hidden_by_profile(),
+                "removed": "\n".join(f"- `{entity_id}`" for entity_id in removed) or "–",
+                "added": ", ".join(added) or "–",
             },
         )
+
+    def _preview(self, new_options: dict) -> tuple[list[str], list[str]]:
+        """(entity IDs that will be removed, groups that will be added).
+
+        Computed from the entity registry alone, so it also works while the
+        integration is not loaded.
+        """
+        old_groups = enabled_groups(dict(self.config_entry.options))
+        new_groups = enabled_groups(new_options)
+        added = [g for g in ALL_GROUPS if g in new_groups - old_groups]
+        # Same fallback as the setup repair for entries without a UUID.
+        uuid = self.config_entry.data.get(UUID) or self.config_entry.data.get(DEVICE_ID)
+        if not uuid:
+            return [], added
+        registry = er.async_get(self.hass)
+        removed = sorted(
+            entry.entity_id
+            for entry in er.async_entries_for_config_entry(registry, self.config_entry.entry_id)
+            if is_unique_id_excluded(uuid, entry.unique_id, new_options)
+        )
+        return removed, added
 
     def _runtime_data(self) -> dict:
         data = self.hass.data.get(DOMAIN, {}).get(self.config_entry.data.get(UUID), {})
         return data if isinstance(data, dict) else {}
 
-    def _detected_dhw_system(self) -> tuple[str, str]:
-        """Return (fresh DHW type, last confirmed DHW type); '—' when unknown."""
-        data = self._runtime_data()
-        gateway = data.get(GATEWAY)
+    def _detected_dhw_system(self) -> str:
+        """Fresh hotWaterSystem as reported by the CT200 ('–' if unknown/stale)."""
+        gateway = self._runtime_data().get(GATEWAY)
         if gateway is None:
-            return "—", "—"
-        confirmed = data.get("profile_state", {}).get("confirmed_dhw", {})
-        fresh = fresh_dhw_systems(gateway)
-        current = ", ".join(value or "—" for value in fresh.values()) or "—"
-        last = ", ".join(confirmed.get(dhw_id) or "—" for dhw_id in fresh) or "—"
-        return current, last
-
-    def _hidden_by_profile(self) -> str:
-        """Entities the profile currently hides, as a Markdown list."""
-        entity_ids = profile_hidden_entities(
-            er.async_get(self.hass), self.config_entry.entry_id
-        )
-        return "\n".join(f"- `{entity_id}`" for entity_id in entity_ids) or "-"
+            return "–"
+        values = []
+        for dhw in gateway.dhw_circuits:
+            source = dhw.source_path("hot_water_system")
+            if source and gateway.is_path_fresh(source) and dhw.hot_water_system:
+                values.append(str(dhw.hot_water_system))
+        return ", ".join(values) or "–"
 
 
 config_entries.HANDLERS.register(DOMAIN)(BoschFlowHandler)

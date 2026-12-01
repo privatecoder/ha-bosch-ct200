@@ -13,6 +13,8 @@ from .const import (
     SWITCH,
     UUID,
 )
+from .relevance import decode_on_off
+from .scope import in_scope
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -61,6 +63,7 @@ async def async_setup_entry(hass, config_entry, async_add_entities):
         )
 
     data[SWITCH] = data_switch
+    data[SWITCH] = in_scope(config_entry, gateway, data[SWITCH])
     async_add_entities(data[SWITCH])
     return True
 
@@ -85,7 +88,7 @@ class RestSystemSwitch(BoschCoordinatorEntity, BoschEntity, SwitchEntity):
             return None
         data = gateway.system_cache.get(path)
         if data and "value" in data:
-            return data["value"] == "true"
+            return decode_on_off(data["value"])
         return None
 
     def __init__(
@@ -122,16 +125,6 @@ class RestSystemSwitch(BoschCoordinatorEntity, BoschEntity, SwitchEntity):
         self._name_prefix = ""
 
     @property
-    def device_name(self):
-        """Return device name."""
-        return "Thermostat"
-
-    @property
-    def _domain_identifier(self):
-        """Return unique device identifier - system switches go to main device."""
-        return {(DOMAIN, self._uuid)}
-
-    @property
     def enabled_default(self) -> bool:
         """Return if entity is enabled by default."""
         return self._is_enabled
@@ -141,13 +134,17 @@ class RestSystemSwitch(BoschCoordinatorEntity, BoschEntity, SwitchEntity):
         """Return true if switch is on."""
         return self._state
 
+    # Write tokens per switch: most system leaves use true/false, the open
+    # window detection uses on/off (live CT200 values).
+    WRITE_VALUES = {"window_detection": ("on", "off")}
+
     async def async_turn_on(self, **kwargs):
         """Turn on switch."""
-        await self._set_state("true")
+        await self._set_state(self.WRITE_VALUES.get(self._switch_type, ("true", "false"))[0])
 
     async def async_turn_off(self, **kwargs):
         """Turn off switch."""
-        await self._set_state("false")
+        await self._set_state(self.WRITE_VALUES.get(self._switch_type, ("true", "false"))[1])
 
     async def _set_state(self, value: str):
         """Set switch state via API; failures raise HomeAssistantError."""
@@ -158,7 +155,7 @@ class RestSystemSwitch(BoschCoordinatorEntity, BoschEntity, SwitchEntity):
         await self._gateway_wrapper.set_resource_value(path, value)
 
         # Update local state (will be confirmed by next poll)
-        self._state = value == "true"
+        self._state = decode_on_off(value)
         _LOGGER.info("Set system %s to %s", self._switch_type, value)
         await self.coordinator.async_request_refresh()
 
@@ -212,16 +209,6 @@ class RestZoneSwitch(BoschCoordinatorEntity, BoschEntity, SwitchEntity):
         self._name_prefix = ""
 
     @property
-    def device_name(self):
-        """Return device name."""
-        return self._zone.device_name
-
-    @property
-    def _domain_identifier(self):
-        """Return unique device identifier for this zone."""
-        return {(DOMAIN, self._zone.id, self._uuid)}
-
-    @property
     def enabled_default(self) -> bool:
         """Return if entity is enabled by default."""
         return self._is_enabled
@@ -249,7 +236,7 @@ class RestZoneSwitch(BoschCoordinatorEntity, BoschEntity, SwitchEntity):
         await self._gateway.set_resource_value(path, value)
 
         # Update local state (will be confirmed by next poll)
-        self._state = value == "on"
+        self._state = decode_on_off(value)
         _LOGGER.info("Set zone %s %s to %s", self._zone.zone_id, self._switch_type, value)
         await self.coordinator.async_request_refresh()
 

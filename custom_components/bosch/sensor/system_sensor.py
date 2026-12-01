@@ -12,7 +12,6 @@ from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from ..bosch_entity import BoschCoordinatorEntity, BoschEntity
-from ..const import DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -97,16 +96,6 @@ class RestSystemSensor(BoschCoordinatorEntity, BoschEntity, SensorEntity):
         # Set name
         self._name = name_suffix
         self._name_prefix = ""
-
-    @property
-    def device_name(self):
-        """Return device name."""
-        return "Thermostat"
-
-    @property
-    def _domain_identifier(self):
-        """Return unique device identifier - system sensors go to main device."""
-        return {(DOMAIN, self._uuid)}
 
     @property
     def enabled_default(self) -> bool:

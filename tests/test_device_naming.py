@@ -1,16 +1,21 @@
-"""Tests for Bosch CT200 device naming."""
+"""Device layout: one CT200 root device, translated sub-devices, legacy migration."""
 
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
+import pytest
+
 from custom_components.bosch.climate import RestBoschThermostat
-from custom_components.bosch.number import RestSystemNumber
+from custom_components.bosch.const import DOMAIN
+from custom_components.bosch.number import RestHeatingCircuitNumber, RestSystemNumber
 from custom_components.bosch.rest_dhw_circuit import RestDhwCircuit
 from custom_components.bosch.rest_heating_circuit import RestHeatingCircuit
 from custom_components.bosch.rest_zone import RestZone
 from custom_components.bosch.sensor.dhw_sensor import RestDhwSensor
 from custom_components.bosch.sensor.zone_sensor import RestZoneSensor
 from custom_components.bosch.switch import RestSystemSwitch
+
+U = "gateway-uuid"
 
 
 def _make_gateway():
@@ -22,124 +27,122 @@ def _make_gateway():
     )
 
 
-def test_wrapper_object_names_match_expected_device_labels():
-    """Wrapper objects should expose the intended device names."""
-    gateway = MagicMock()
-
-    zone = RestZone(client=MagicMock(), zone_id="zn1", device_id="123456789", gateway_wrapper=gateway)
+def _zone():
+    zone = RestZone(client=MagicMock(), zone_id="zn1", device_id="123456789")
     zone._name = "Living Room"
-    dhw = RestDhwCircuit(client=MagicMock(), dhw_id="dhw1", device_id="123456789", gateway_wrapper=gateway)
-    hc = RestHeatingCircuit(client=MagicMock(), hc_id="hc1", device_id="123456789", gateway_wrapper=gateway)
-
-    assert zone.device_name == "Heating Zone: Living Room"
-    assert dhw.name == "Domestic Hot Water (dhw1)"
-    assert hc.name == "Heating Circuit (hc1)"
+    return zone
 
 
-def test_system_entities_use_thermostat_device_name():
-    """System entities should attach to the Thermostat child device."""
+def test_system_entities_belong_to_root_device_without_self_reference():
     gateway = _make_gateway()
-
     number = RestSystemNumber(
-        coordinator=MagicMock(),
-        hass=MagicMock(),
-        uuid="gateway-uuid",
-        gateway=gateway,
-        number_type="temperature_offset",
-        name_suffix="Temperature Offset",
-        icon="mdi:thermometer",
-        min_value=-5.0,
-        max_value=5.0,
-        step=0.5,
-        unit="C",
+        coordinator=MagicMock(), hass=MagicMock(), uuid=U, gateway=gateway,
+        number_type="temperature_offset", name_suffix="Temperature Offset",
+        icon="mdi:thermometer", min_value=-5.0, max_value=5.0, step=0.5, unit="C",
     )
     switch = RestSystemSwitch(
-        coordinator=MagicMock(),
-        hass=MagicMock(),
-        uuid="gateway-uuid",
-        gateway=gateway,
-        switch_type="away_mode",
-        name_suffix="Away Mode",
-        icon="mdi:home-export-outline",
+        coordinator=MagicMock(), hass=MagicMock(), uuid=U, gateway=gateway,
+        switch_type="away_mode", name_suffix="Away Mode", icon="mdi:home-export-outline",
     )
 
-    assert number.device_name == "Thermostat"
-    assert switch.device_name == "Thermostat"
+    for entity in (number, switch):
+        info = entity.device_info
+        assert info["identifiers"] == {(DOMAIN, f"{U}_ct200")}
+        assert info["translation_key"] == "ct200"
+        assert "via_device" not in info
+        assert "name" not in info
+        assert entity.has_entity_name is True
+    assert number.name == "Temperature Offset"
 
 
-def test_zone_and_dhw_entities_use_descriptive_device_names():
-    """Zone and DHW entities should expose descriptive device names."""
+def test_zone_hc_dhw_devices_use_pairs_and_translations():
     gateway = _make_gateway()
-    zone = SimpleNamespace(
-        id="zn1",
-        zone_id="zn1",
-        name="Living Room",
-        device_name="Heating Zone: Living Room",
-        update_initialized=False,
-    )
-    dhw = SimpleNamespace(
-        id="dhw1",
-        dhw_id="dhw1",
-        name="Domestic Hot Water (dhw1)",
-        update_initialized=False,
-    )
+    zone = _zone()
+    hc = RestHeatingCircuit(client=MagicMock(), hc_id="hc1", device_id="123456789")
+    dhw = RestDhwCircuit(client=MagicMock(), dhw_id="dhw1", device_id="123456789")
 
     zone_sensor = RestZoneSensor(
-        coordinator=MagicMock(),
-        hass=MagicMock(),
-        uuid="gateway-uuid",
-        zone=zone,
-        gateway=gateway,
-        sensor_type="valve_position",
-        name_suffix="Valve Position",
-        icon="mdi:valve",
+        coordinator=MagicMock(), hass=MagicMock(), uuid=U, zone=zone, gateway=gateway,
+        sensor_type="valve_position", name_suffix="Valve Position", icon="mdi:valve",
     )
     dhw_sensor = RestDhwSensor(
-        coordinator=MagicMock(),
-        hass=MagicMock(),
-        uuid="gateway-uuid",
-        dhw=dhw,
-        gateway=gateway,
-        sensor_type="actual_temp",
-        name_suffix="Actual Temperature",
-        icon="mdi:thermometer-water",
+        coordinator=MagicMock(), hass=MagicMock(), uuid=U, dhw=dhw, gateway=gateway,
+        sensor_type="actual_temp", name_suffix="Actual Temperature", icon="mdi:x",
+    )
+    hc_number = RestHeatingCircuitNumber(
+        coordinator=MagicMock(), hass=MagicMock(), uuid=U, hc=hc, gateway=gateway,
+        number_type="heat_curve_min", name_suffix="Heating Curve Min", icon="mdi:x",
+        min_value=20.0, max_value=60.0, step=1.0, unit="°C",
     )
 
-    assert zone_sensor.device_name == "Heating Zone: Living Room"
-    assert dhw_sensor.device_name == "Domestic Hot Water (dhw1)"
+    assert zone_sensor.device_info["identifiers"] == {(DOMAIN, f"{U}_zn1")}
+    assert zone_sensor.device_info["translation_key"] == "zone"
+    assert zone_sensor.device_info["translation_placeholders"] == {"name": "Living Room"}
+    assert zone_sensor.device_info["via_device"] == (DOMAIN, f"{U}_ct200")
+    assert dhw_sensor.device_info["identifiers"] == {(DOMAIN, f"{U}_dhw1")}
+    assert dhw_sensor.device_info["translation_placeholders"] == {"number": "1"}
+    assert hc_number.device_info["identifiers"] == {(DOMAIN, f"{U}_hc1")}
+    assert hc_number.device_info["translation_key"] == "heating_circuit"
+    # Short entity names; the device name is prefixed by HA.
+    assert hc_number.name == "Heating Curve Min"
+    assert zone_sensor.name == "Valve Position"
 
 
-def test_climate_device_info_uses_descriptive_zone_name():
-    """Climate device info should use the Heating Zone label."""
-    gateway = SimpleNamespace(
-        device_model="Bosch",
-        device_type="CT200 (EasyControl)",
-        firmware="05.04.00",
-    )
-    zone = SimpleNamespace(
-        attr_id="/zones/zn1",
-        id="zn1",
-        name="Living Room",
-        device_name="Heating Zone: Living Room",
-        current_temp=24.5,
-        target_temperature=23.0,
-        ha_modes=["off", "heat", "auto"],
-        ha_mode="heat",
-        state=True,
-        support_presets=False,
-        preset_modes=[],
-        preset_mode=None,
-        min_temp=5.0,
-        max_temp=30.0,
-        hvac_action=None,
-    )
-
+def test_climate_is_named_after_its_zone_device():
+    zone = _zone()
     entity = RestBoschThermostat(
-        coordinator=MagicMock(),
-        hass=MagicMock(),
-        uuid="gateway-uuid",
-        bosch_object=zone,
-        gateway=gateway,
+        coordinator=MagicMock(), hass=MagicMock(), uuid=U, bosch_object=zone,
+        gateway=_make_gateway(),
     )
 
-    assert entity.device_info["name"] == "Heating Zone: Living Room"
+    assert entity.name is None
+    assert entity.unique_id == f"{U}zn1"
+    assert entity.device_info["identifiers"] == {(DOMAIN, f"{U}_zn1")}
+
+
+# ---------------------------------------------------------------------------
+# Removing devices that are no longer provided
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_only_stale_empty_devices_can_be_removed(monkeypatch):
+    import custom_components.bosch as integration
+
+    registry_entries = [SimpleNamespace(device_id="still-used")]
+    monkeypatch.setattr(
+        integration,
+        "er",
+        SimpleNamespace(
+            async_get=lambda hass: None,
+            async_entries_for_config_entry=lambda registry, entry_id: registry_entries,
+        ),
+    )
+
+    gateway = SimpleNamespace(
+        zones=[SimpleNamespace(id="zn1")],
+        rest_heating_circuits=[SimpleNamespace(id="hc1")],
+        dhw_circuits=[SimpleNamespace(id="dhw1")],
+        heat_sources=[SimpleNamespace(id="hs1")],
+    )
+    hass = SimpleNamespace(data={DOMAIN: {U: {"gateway": gateway}}})
+    entry = SimpleNamespace(data={"uuid": U}, entry_id="entry-1")
+
+    def device(*identifiers, device_id="old"):
+        return SimpleNamespace(identifiers=set(identifiers), id=device_id)
+
+    for current in [(DOMAIN, f"{U}_ct200"), (DOMAIN, f"{U}_zn1"), (DOMAIN, f"{U}_hs1")]:
+        assert not await integration.async_remove_config_entry_device(hass, entry, device(current))
+    # Devices of older versions.
+    assert await integration.async_remove_config_entry_device(hass, entry, device((DOMAIN, U)))
+    assert await integration.async_remove_config_entry_device(
+        hass, entry, device((DOMAIN, "zn1", U))
+    )
+    # An old device that still holds an entity of this entry stays.
+    assert not await integration.async_remove_config_entry_device(
+        hass, entry, device((DOMAIN, U), device_id="still-used")
+    )
+    # Not loaded: refuse.
+    assert not await integration.async_remove_config_entry_device(
+        SimpleNamespace(data={}), entry, device((DOMAIN, U))
+    )

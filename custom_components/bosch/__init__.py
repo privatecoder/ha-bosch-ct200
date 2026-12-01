@@ -4,6 +4,7 @@ from __future__ import annotations
 import logging
 
 from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import MAJOR_VERSION, MINOR_VERSION
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
 from homeassistant.helpers import device_registry as dr
@@ -31,8 +32,9 @@ from .const import (
     TIME,
     UUID,
 )
+from .devices import provided_identifiers, root_device_info
 from .energy_history import async_setup_energy_import
-from .profile import apply_profile, rules_for_gateway, update_confirmed_dhw
+from .scope import excluded_paths, is_unique_id_excluded
 from .exceptions import PointTTransientError
 from .pointt_rest_client import PointTRestClient
 from .rest_gateway_wrapper import RestGatewayWrapper
@@ -149,6 +151,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         update_method=_async_update_data,
         update_interval=SCAN_INTERVAL,
     )
+    # Do not poll paths that only unselected feature groups use.
+    gateway.exclude_paths(excluded_paths(dict(entry.options), gateway))
     await coordinator.async_config_entry_first_refresh()
 
     domain_data[uuid] = {
@@ -159,17 +163,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     device_registry = dr.async_get(hass)
     device_registry.async_get_or_create(
-        config_entry_id=entry.entry_id,
-        identifiers={(DOMAIN, uuid)},
-        manufacturer="Bosch",
-        model="CT200",
-        name=gateway.device_name or f"Bosch CT200 ({device_id})",
-        sw_version=gateway.firmware,
+        config_entry_id=entry.entry_id, **root_device_info(uuid, gateway)
     )
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
-    # System profile: only registry visibility, re-applied without a reload.
-    _async_setup_profile(hass, entry, coordinator)
+    # Entity scope (options): drop entities of unselected feature groups and
+    # reload when the options change.
+    _async_remove_out_of_scope_entities(hass, entry)
+    domain_data[uuid][OPTIONS_APPLIED] = dict(entry.options)
+    entry.async_on_unload(entry.add_update_listener(_async_entry_updated))
     async_register_services(hass, entry)
     # Energy history -> HA long-term statistics: background task now and
     # every 6 h; never part of (or blocking) the coordinator poll.
@@ -177,51 +179,43 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     return True
 
 
-PROFILE_STATE = "profile_state"
+OPTIONS_APPLIED = "options_applied"
 
 
-def _async_apply_profile(hass: HomeAssistant, entry: ConfigEntry) -> None:
-    """Hide or show entities according to the system profile options."""
-    uuid = entry.data[UUID]
-    data = hass.data.get(DOMAIN, {}).get(uuid)
-    if not data:
+# Home Assistant restores entity ID and settings of re-created entities from
+# its deleted entries only since 2025.7; older versions would lose them.
+RESTORE_MIN_VERSION = (2025, 7)
+
+
+def _async_remove_out_of_scope_entities(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Remove registry entries of feature groups that are not selected.
+
+    Home Assistant keeps them as deleted entries and restores entity ID and
+    settings when the group is selected again (HA 2025.7+; on older versions
+    the entries are kept, the entities are just not created).
+    """
+    if (MAJOR_VERSION, MINOR_VERSION) < RESTORE_MIN_VERSION:
+        _LOGGER.warning(
+            "Home Assistant older than %s.%s: registry entries of unselected "
+            "feature groups are kept",
+            *RESTORE_MIN_VERSION,
+        )
         return
-    state = data.setdefault(PROFILE_STATE, {"confirmed_dhw": {}, "options": None})
-    update_confirmed_dhw(state["confirmed_dhw"], data[GATEWAY])
-    options = dict(entry.options)
-    state["options"] = options
-    rules = rules_for_gateway(uuid, options, data[GATEWAY], state["confirmed_dhw"])
-    apply_profile(er.async_get(hass), entry.entry_id, rules)
-
-
-def _async_setup_profile(hass: HomeAssistant, entry: ConfigEntry, coordinator) -> None:
-    """Apply the profile now, after newly confirmed DHW types and option changes."""
-    _async_apply_profile(hass, entry)
     uuid = entry.data[UUID]
-
-    def _coordinator_updated() -> None:
-        # Re-apply only when a DHW type is newly confirmed (e.g. missing at
-        # startup); a missing value never clears the last confirmed one.
-        data = hass.data.get(DOMAIN, {}).get(uuid)
-        if not data:
-            return
-        state = data.setdefault(PROFILE_STATE, {"confirmed_dhw": {}, "options": None})
-        if update_confirmed_dhw(state["confirmed_dhw"], data[GATEWAY]):
-            _async_apply_profile(hass, entry)
-
-    entry.async_on_unload(coordinator.async_add_listener(_coordinator_updated))
-    # Token updates also fire the entry listener; act only on option changes.
-    entry.async_on_unload(entry.add_update_listener(_async_entry_updated))
+    options = dict(entry.options)
+    registry = er.async_get(hass)
+    for registry_entry in er.async_entries_for_config_entry(registry, entry.entry_id):
+        if is_unique_id_excluded(uuid, registry_entry.unique_id, options):
+            _LOGGER.info("Removing %s (feature group not selected)", registry_entry.entity_id)
+            registry.async_remove(registry_entry.entity_id)
 
 
 async def _async_entry_updated(hass: HomeAssistant, entry: ConfigEntry) -> None:
-    """Re-apply the system profile when the options changed."""
+    """Reload when the options changed (token updates also fire this)."""
     data = hass.data.get(DOMAIN, {}).get(entry.data[UUID])
-    if not data:
+    if data is not None and data.get(OPTIONS_APPLIED) == dict(entry.options):
         return
-    if data.get(PROFILE_STATE, {}).get("options") == dict(entry.options):
-        return
-    _async_apply_profile(hass, entry)
+    await hass.config_entries.async_reload(entry.entry_id)
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
@@ -241,3 +235,21 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     domain_data.pop(uuid, None)
     async_remove_services(hass, entry)
     return unload_ok
+
+
+async def async_remove_config_entry_device(
+    hass: HomeAssistant, entry: ConfigEntry, device_entry: dr.DeviceEntry
+) -> bool:
+    """Allow removing devices this integration no longer provides."""
+    data = hass.data.get(DOMAIN, {}).get(entry.data.get(UUID))
+    if not data:
+        return False
+    provided = provided_identifiers(entry.data[UUID], data[GATEWAY])
+    if any(identifier in provided for identifier in device_entry.identifiers):
+        return False
+    # Only empty devices: no entity of this entry may still belong to it.
+    registry = er.async_get(hass)
+    return not any(
+        registry_entry.device_id == device_entry.id
+        for registry_entry in er.async_entries_for_config_entry(registry, entry.entry_id)
+    )

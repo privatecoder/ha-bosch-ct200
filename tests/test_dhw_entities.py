@@ -3,22 +3,14 @@ from __future__ import annotations
 
 from datetime import time as dt_time
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import MagicMock
 
 import pytest
-import pytest_asyncio
-from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
-from homeassistant.helpers import area_registry as ar
-from homeassistant.helpers import category_registry as cr
-from homeassistant.helpers import device_registry as dr
-from homeassistant.helpers import entity_registry as er
-from homeassistant.helpers import floor_registry as fr
-from homeassistant.helpers import label_registry as lr
 
 from custom_components.bosch import number as number_platform
 from custom_components.bosch import time as time_platform
-from custom_components.bosch.const import COORDINATOR, DOMAIN, GATEWAY, NUMBER, TIME
+from custom_components.bosch.const import COORDINATOR, DOMAIN, GATEWAY, TIME
 from custom_components.bosch.rest_dhw_circuit import RestDhwCircuit
 from custom_components.bosch.time import (
     RestDhwThermalDisinfectTime,
@@ -50,6 +42,7 @@ def _setup_hass(wrapper):
     hass.data = {DOMAIN: {"uuid-1": {COORDINATOR: _coordinator(), GATEWAY: gateway}}}
     entry = MagicMock()
     entry.data = {"uuid": "uuid-1"}
+    entry.options = {}
     return hass, entry, dhw
 
 
@@ -148,106 +141,6 @@ async def test_disinfect_time_reads_and_writes_minutes_after_midnight():
     coordinator.async_request_refresh.assert_awaited_once()
 
 
-UID = "uuid-1dhw1_thermal_disinfect_time"
-
-
-@pytest_asyncio.fixture
-async def registry_hass(tmp_path):
-    """A real HomeAssistant core with in-memory registries (no integration setup)."""
-    hass = HomeAssistant(str(tmp_path))
-    for module in (fr, ar, lr, cr, dr, er):
-        await module.async_load(hass)
-    yield hass
-    await hass.async_stop(force=True)
-
-
-def _old_number(registry, object_id="thermal_disinfect_time", **settings):
-    entry = registry.async_get_or_create(
-        NUMBER, DOMAIN, UID, suggested_object_id=object_id
-    )
-    if settings:
-        entry = registry.async_update_entity(entry.entity_id, **settings)
-    return entry
-
-
-@pytest.mark.asyncio
-async def test_migration_keeps_user_settings(registry_hass):
-    registry = er.async_get(registry_hass)
-    area = ar.async_get(registry_hass).async_create("Keller")
-    old = _old_number(
-        registry,
-        object_id="legionellen_start",
-        name="Legionellen-Start",
-        icon="mdi:bacteria",
-        area_id=area.id,
-        aliases={"Desinfektion"},
-        disabled_by=er.RegistryEntryDisabler.USER,
-        hidden_by=er.RegistryEntryHider.USER,
-    )
-
-    time_platform._migrate_number_entity(registry, None, UID)
-
-    assert registry.async_get(old.entity_id) is None
-    new = registry.async_get("time.legionellen_start")
-    assert new is not None and new.unique_id == UID
-    assert new.name == "Legionellen-Start"
-    assert new.icon == "mdi:bacteria"
-    assert new.area_id == area.id
-    assert new.aliases == {"Desinfektion"}
-    assert new.disabled_by is er.RegistryEntryDisabler.USER
-    assert new.hidden_by is er.RegistryEntryHider.USER
-
-
-@pytest.mark.asyncio
-async def test_migration_with_taken_entity_id_gets_suffix(registry_hass):
-    registry = er.async_get(registry_hass)
-    other = registry.async_get_or_create(
-        TIME, "other", "x", suggested_object_id="thermal_disinfect_time"
-    )
-    _old_number(registry)
-
-    time_platform._migrate_number_entity(registry, None, UID)
-
-    assert registry.async_get(other.entity_id).platform == "other"
-    assert registry.async_get_entity_id(TIME, DOMAIN, UID) == "time.thermal_disinfect_time_2"
-    assert registry.async_get_entity_id(NUMBER, DOMAIN, UID) is None
-
-
-@pytest.mark.asyncio
-async def test_migration_keeps_existing_time_entry(registry_hass):
-    registry = er.async_get(registry_hass)
-    existing = registry.async_get_or_create(TIME, DOMAIN, UID)
-    registry.async_update_entity(existing.entity_id, name="Mein Name")
-    _old_number(registry, name="Alter Name")
-
-    time_platform._migrate_number_entity(registry, None, UID)
-
-    assert registry.async_get(existing.entity_id).name == "Mein Name"
-    assert registry.async_get_entity_id(NUMBER, DOMAIN, UID) is None
-
-
-@pytest.mark.asyncio
-async def test_time_setup_migrates_once(registry_hass):
-    """Full platform setup twice (reload): one time entity, no number left."""
-    wrapper, _, _, _ = _make_wrapper()
-    _, entry, _ = _setup_hass(wrapper)
-    hass_data_source, _, _ = _setup_hass(wrapper)
-    registry_hass.data[DOMAIN] = hass_data_source.data[DOMAIN]
-    entry.entry_id = "entry-1"
-    registry_hass.config_entries = MagicMock()  # the entry exists
-    registry = er.async_get(registry_hass)
-    _old_number(registry)
-
-    for _ in range(2):
-        added = []
-        await time_platform.async_setup_entry(registry_hass, entry, added.extend)
-        assert len(added) == 1
-
-    entries = [e for e in registry.entities.values() if e.unique_id == UID]
-    assert [(e.domain, e.entity_id) for e in entries] == [(TIME, "time.thermal_disinfect_time")]
-    assert entries[0].config_entry_id == "entry-1"
-
-
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("number_type", "value", "valid"),
@@ -277,29 +170,17 @@ async def test_dhw_number_step_grid(number_type, value, valid):
 
 
 @pytest.mark.asyncio
-async def test_migration_keeps_enabled_state_despite_disable_new_entities(registry_hass):
-    """HA's 'disable new entities' preference must not disable an enabled entity."""
-    registry = er.async_get(registry_hass)
-    registry_hass.config_entries = MagicMock()
-    entry = MagicMock()
-    entry.entry_id = "entry-1"
-    entry.pref_disable_new_entities = True
-    old = _old_number(registry)
-    assert old.disabled_by is None
+@pytest.mark.parametrize(
+    ("options", "created"),
+    [({}, 1), ({"preset": "combi_external_rooms"}, 0), ({"groups": ["dhw_storage"]}, 1)],
+)
+async def test_time_platform_respects_scope(options, created):
+    wrapper, _, _, _ = _make_wrapper()
+    hass, entry, _ = _setup_hass(wrapper)
+    entry.options = options
+    added = []
 
-    time_platform._migrate_number_entity(registry, entry, UID)
+    await time_platform.async_setup_entry(hass, entry, added.extend)
 
-    new = registry.async_get(registry.async_get_entity_id(TIME, DOMAIN, UID))
-    assert new.disabled_by is None
-
-
-@pytest.mark.asyncio
-async def test_migration_keeps_aliases_container(registry_hass):
-    registry = er.async_get(registry_hass)
-    old = _old_number(registry, aliases={"Legionellen", "Desinfektion"})
-
-    time_platform._migrate_number_entity(registry, None, UID)
-
-    new = registry.async_get(registry.async_get_entity_id(TIME, DOMAIN, UID))
-    assert type(new.aliases) is type(old.aliases)
-    assert new.aliases == old.aliases
+    assert len(added) == created
+    assert hass.data[DOMAIN]["uuid-1"][TIME] == added

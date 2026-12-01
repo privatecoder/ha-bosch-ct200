@@ -10,6 +10,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+import custom_components.bosch  # noqa: F401  (real submodules for the stub loaders)
+
 
 def test_coordinator_is_stored_in_hass_data():
     """Verify the COORDINATOR constant exists."""
@@ -1035,13 +1037,13 @@ def _load_bosch_config_flow_runtime_module():
     }
 
     with patch.dict(sys.modules, fake_modules):
-        profile_path = config_flow_path.parent / "profile.py"
-        profile_spec = importlib.util.spec_from_file_location(
-            "custom_components.bosch.profile", profile_path
+        scope_path = config_flow_path.parent / "scope.py"
+        scope_spec = importlib.util.spec_from_file_location(
+            "custom_components.bosch.scope", scope_path
         )
-        profile_module = importlib.util.module_from_spec(profile_spec)
-        sys.modules["custom_components.bosch.profile"] = profile_module
-        profile_spec.loader.exec_module(profile_module)
+        scope_module = importlib.util.module_from_spec(scope_spec)
+        sys.modules["custom_components.bosch.scope"] = scope_module
+        scope_spec.loader.exec_module(scope_module)
         spec = importlib.util.spec_from_file_location(module_name, config_flow_path)
         module = importlib.util.module_from_spec(spec)
         sys.modules[module_name] = module
@@ -1185,7 +1187,7 @@ async def test_flow_falls_back_to_device_id_when_uuid_is_none():
 async def test_setup_entry_repairs_entry_without_uuid(bad_uuid):
     """Existing entries with an empty uuid are repaired instead of failing to load."""
     module = _load_bosch_init_runtime_module()
-    module._async_setup_profile = MagicMock()
+    module._async_remove_out_of_scope_entities = MagicMock()
     entry = SimpleNamespace(
         entry_id="entry-1",
         options={},
@@ -1215,7 +1217,7 @@ async def test_setup_entry_repairs_entry_without_uuid(bad_uuid):
         ),
     )
     gateway = SimpleNamespace(
-        initialize=AsyncMock(return_value=True), device_name=None, firmware=None
+        initialize=AsyncMock(return_value=True), device_name=None, firmware=None, device_type="CT200", exclude_paths=MagicMock()
     )
     coordinator = SimpleNamespace(async_config_entry_first_refresh=AsyncMock())
     module.RestGatewayWrapper = MagicMock(return_value=gateway)
@@ -1234,7 +1236,7 @@ async def test_setup_entry_repairs_entry_without_uuid(bad_uuid):
 async def test_setup_entry_keeps_existing_valid_uuid():
     """Entries with a real UUID are left untouched."""
     module = _load_bosch_init_runtime_module()
-    module._async_setup_profile = MagicMock()
+    module._async_remove_out_of_scope_entities = MagicMock()
     entry = SimpleNamespace(
         entry_id="entry-1",
         options={},
@@ -1256,7 +1258,7 @@ async def test_setup_entry_keeps_existing_valid_uuid():
         ),
     )
     gateway = SimpleNamespace(
-        initialize=AsyncMock(return_value=True), device_name=None, firmware=None
+        initialize=AsyncMock(return_value=True), device_name=None, firmware=None, device_type="CT200", exclude_paths=MagicMock()
     )
     module.RestGatewayWrapper = MagicMock(return_value=gateway)
     module.DataUpdateCoordinator = MagicMock(
@@ -1549,7 +1551,7 @@ async def test_select_gateway_returns_to_login_when_token_is_revoked():
 @pytest.mark.asyncio
 async def test_setup_entry_starts_energy_import_after_platforms():
     module = _load_bosch_init_runtime_module()
-    module._async_setup_profile = MagicMock()
+    module._async_remove_out_of_scope_entities = MagicMock()
     entry = SimpleNamespace(
         entry_id="entry-1",
         options={},
@@ -1567,7 +1569,7 @@ async def test_setup_entry_starts_energy_import_after_platforms():
         ),
     )
     module.RestGatewayWrapper = MagicMock(
-        return_value=SimpleNamespace(initialize=AsyncMock(return_value=True), device_name=None, firmware=None)
+        return_value=SimpleNamespace(initialize=AsyncMock(return_value=True), device_name=None, firmware=None, device_type="CT200", exclude_paths=MagicMock())
     )
     module.DataUpdateCoordinator = MagicMock(
         return_value=SimpleNamespace(async_config_entry_first_refresh=AsyncMock())
@@ -1586,8 +1588,8 @@ async def test_setup_entry_starts_energy_import_after_platforms():
     assert order == ["platforms", "energy"]
     # System profile is applied after the platforms registered their entities,
     # and re-applied (no reload) when the options change.
-    module._async_setup_profile.assert_called_once()
-    assert module._async_setup_profile.call_args.args[:2] == (hass, entry)
+    module._async_remove_out_of_scope_entities.assert_called_once_with(hass, entry)
+    entry.add_update_listener.assert_called_once_with(module._async_entry_updated)
     assert hass.data["bosch"]["uuid-real"]["energy"] == "importer"
     assert "binary_sensor" in module.PLATFORMS
 
