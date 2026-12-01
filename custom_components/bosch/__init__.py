@@ -31,6 +31,7 @@ from .const import (
     TIME,
     UUID,
 )
+from .devices import async_migrate_devices, root_device_info
 from .energy_history import async_setup_energy_import
 from .profile import apply_profile, rules_for_gateway, update_confirmed_dhw
 from .exceptions import PointTTransientError
@@ -158,13 +159,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     }
 
     device_registry = dr.async_get(hass)
+    # Legacy device identifiers / root self reference -> current layout.
+    async_migrate_devices(device_registry, entry.entry_id, uuid)
     device_registry.async_get_or_create(
-        config_entry_id=entry.entry_id,
-        identifiers={(DOMAIN, uuid)},
-        manufacturer="Bosch",
-        model="CT200",
-        name=gateway.device_name or f"Bosch CT200 ({device_id})",
-        sw_version=gateway.firmware,
+        config_entry_id=entry.entry_id, **root_device_info(uuid, gateway)
     )
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)

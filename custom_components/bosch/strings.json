@@ -118,6 +118,10 @@
           "room_valves": "External: another controller (e.g. Homematic IP) drives the room valves.",
           "window_detection": "Works only with Bosch thermostatic valves. A third-party window contact does not count."
         }
+      },
+      "confirm": {
+        "title": "Confirm changes",
+        "description": "Saving these options changes the visibility of these entities (nothing is written to the CT200).\n\n**Will be hidden:**\n{hide}\n\n**Will be shown again:**\n{show}\n\nActions that target a device, area or label skip hidden entities."
       }
     }
   },
@@ -150,6 +154,23 @@
         "supported": "Supported",
         "unsupported": "Not supported"
       }
+    }
+  },
+  "device": {
+    "ct200": {
+      "name": "EasyControl CT200"
+    },
+    "zone": {
+      "name": "Zone {name}"
+    },
+    "heating_circuit": {
+      "name": "Heating circuit {number}"
+    },
+    "dhw": {
+      "name": "Hot water {number}"
+    },
+    "heat_source": {
+      "name": "Heat source"
     }
   }
 }

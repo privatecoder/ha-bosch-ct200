@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from datetime import time as dt_time
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import MagicMock
 
 import pytest
 import pytest_asyncio

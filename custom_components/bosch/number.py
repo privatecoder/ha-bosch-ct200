@@ -9,6 +9,7 @@ from homeassistant.components.number.const import NumberMode
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
+from .relevance import is_suppressed, relevance_attributes
 from .bosch_entity import BoschCoordinatorEntity, BoschEntity, resolve_source_path
 from .const import (
     COORDINATOR,
@@ -266,24 +267,27 @@ class RestZoneNumber(BoschCoordinatorEntity, BoschEntity, NumberEntity):
         self._name_prefix = ""
 
     @property
-    def device_name(self):
-        """Return device name."""
-        return self._zone.device_name
-
-    @property
-    def _domain_identifier(self):
-        """Return unique device identifier for this zone."""
-        return {(DOMAIN, self._zone.id, self._uuid)}
-
-    @property
     def native_value(self) -> float | None:
         """Return current value."""
         if not self._zone or not self._zone.update_initialized:
             return None
 
+        if is_suppressed("zone", self._number_type, self._zone, self._gateway):
+            return None
+
         # Get value from zone property
         value = getattr(self._zone, self._number_type, None)
-        return float(value) if value is not None else None
+        if value is None:
+            return None
+        if self._number_type == "clock_override_temp" and float(value) == 0.0:
+            # 0 °C is the "no override active" placeholder, not a setpoint.
+            return None
+        return float(value)
+
+    @property
+    def extra_state_attributes(self) -> dict | None:
+        """Whether the setting applies in the zone's current mode."""
+        return relevance_attributes("zone", self._number_type, self._zone, self._gateway)
 
     async def async_set_native_value(self, value: float) -> None:
         """Set new value via API; failures raise HomeAssistantError."""
@@ -350,18 +354,8 @@ class RestHeatingCircuitNumber(BoschCoordinatorEntity, BoschEntity, NumberEntity
         )
 
         # Set name
-        self._name = f"{hc.name} {name_suffix}"
-        self._name_prefix = ""  # No prefix - HC name already contains "Heating Circuit"
-
-    @property
-    def device_name(self):
-        """Return device name."""
-        return self._hc.name
-
-    @property
-    def _domain_identifier(self):
-        """Return unique device identifier for this heating circuit."""
-        return {(DOMAIN, self._hc.id, self._uuid)}
+        self._name = name_suffix
+        self._name_prefix = ""
 
     @property
     def native_value(self) -> float | None:
@@ -440,19 +434,14 @@ class RestSystemNumber(BoschCoordinatorEntity, BoschEntity, NumberEntity):
         self._name_prefix = ""
 
     @property
-    def device_name(self):
-        """Return device name."""
-        return "Thermostat"
-
-    @property
-    def _domain_identifier(self):
-        """Return unique device identifier - system numbers go to main device."""
-        return {(DOMAIN, self._uuid)}
-
-    @property
     def native_value(self) -> float | None:
         """Return current value."""
         return self._value
+
+    @property
+    def extra_state_attributes(self) -> dict | None:
+        """Whether the setting applies with the current system state."""
+        return relevance_attributes("system", self._number_type, None, self._gateway_wrapper)
 
     async def async_set_native_value(self, value: float) -> None:
         """Set new value via API; failures raise HomeAssistantError."""
@@ -531,16 +520,6 @@ class RestDhwNumber(BoschCoordinatorEntity, BoschEntity, NumberEntity):
         # Set name
         self._name = name_suffix
         self._name_prefix = ""
-
-    @property
-    def device_name(self):
-        """Return device name."""
-        return self._dhw.name
-
-    @property
-    def _domain_identifier(self):
-        """Return unique device identifier for this DHW circuit."""
-        return {(DOMAIN, self._dhw.id, self._uuid)}
 
     @property
     def native_value(self) -> float | None:

@@ -145,18 +145,8 @@ class RestHeatingCircuitSelect(BoschCoordinatorEntity, BoschEntity, SelectEntity
         )
 
         # Set name
-        self._name = f"{hc.name} {name_suffix}"
-        self._name_prefix = ""  # No prefix
-
-    @property
-    def device_name(self):
-        """Return device name."""
-        return self._hc.name
-
-    @property
-    def _domain_identifier(self):
-        """Return unique device identifier for this heating circuit."""
-        return {(DOMAIN, self._hc.id, self._uuid)}
+        self._name = name_suffix
+        self._name_prefix = ""
 
     @property
     def current_option(self) -> str | None:
@@ -243,16 +233,6 @@ class RestSystemSelect(BoschCoordinatorEntity, BoschEntity, SelectEntity):
         # Set name
         self._name = name_suffix
         self._name_prefix = ""
-
-    @property
-    def device_name(self):
-        """Return device name."""
-        return "Thermostat"
-
-    @property
-    def _domain_identifier(self):
-        """Return unique device identifier - system selects go to main device."""
-        return {(DOMAIN, self._uuid)}
 
     @property
     def current_option(self) -> str | None:

@@ -40,5 +40,22 @@
       "reauth_successful": "Re-authentication was successful.",
       "reauth_unknown_entry": "Could not find the original Bosch CT200 entry to re-authenticate."
     }
+  },
+  "device": {
+    "ct200": {
+      "name": "EasyControl CT200"
+    },
+    "zone": {
+      "name": "Zona {name}"
+    },
+    "heating_circuit": {
+      "name": "Circuito di riscaldamento {number}"
+    },
+    "dhw": {
+      "name": "Acqua calda {number}"
+    },
+    "heat_source": {
+      "name": "Generatore di calore"
+    }
   }
 }

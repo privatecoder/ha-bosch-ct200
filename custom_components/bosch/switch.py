@@ -122,16 +122,6 @@ class RestSystemSwitch(BoschCoordinatorEntity, BoschEntity, SwitchEntity):
         self._name_prefix = ""
 
     @property
-    def device_name(self):
-        """Return device name."""
-        return "Thermostat"
-
-    @property
-    def _domain_identifier(self):
-        """Return unique device identifier - system switches go to main device."""
-        return {(DOMAIN, self._uuid)}
-
-    @property
     def enabled_default(self) -> bool:
         """Return if entity is enabled by default."""
         return self._is_enabled
@@ -210,16 +200,6 @@ class RestZoneSwitch(BoschCoordinatorEntity, BoschEntity, SwitchEntity):
         # Set name
         self._name = name_suffix
         self._name_prefix = ""
-
-    @property
-    def device_name(self):
-        """Return device name."""
-        return self._zone.device_name
-
-    @property
-    def _domain_identifier(self):
-        """Return unique device identifier for this zone."""
-        return {(DOMAIN, self._zone.id, self._uuid)}
 
     @property
     def enabled_default(self) -> bool:

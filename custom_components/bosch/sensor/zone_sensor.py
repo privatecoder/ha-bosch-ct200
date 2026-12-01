@@ -10,8 +10,8 @@ from homeassistant.components.sensor import (
 from homeassistant.const import PERCENTAGE, UnitOfTemperature, UnitOfTime
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
+from ..relevance import is_suppressed, relevance_attributes
 from ..bosch_entity import BoschCoordinatorEntity, BoschEntity, resolve_source_path
-from ..const import DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -107,24 +107,22 @@ class RestZoneSensor(BoschCoordinatorEntity, BoschEntity, SensorEntity):
         self._name_prefix = ""
 
     @property
-    def device_name(self):
-        """Return name displayed in device_info."""
-        return self._zone.device_name
-
-    @property
-    def _domain_identifier(self):
-        """Return unique device identifier for this zone."""
-        return {(DOMAIN, self._zone.id, self._uuid)}
-
-    @property
     def enabled_default(self) -> bool:
         """Return if entity is enabled by default."""
         return self._is_enabled
 
     @property
+    def extra_state_attributes(self) -> dict | None:
+        """Whether the value applies in the zone's current mode."""
+        return relevance_attributes("zone", self._sensor_type, self._zone, self._gateway)
+
+    @property
     def native_value(self) -> str | float | None:
         """Return the state of the sensor."""
         if not self._zone or not self._zone.update_initialized:
+            return None
+
+        if is_suppressed("zone", self._sensor_type, self._zone, self._gateway):
             return None
 
         # Get value from zone

@@ -234,7 +234,7 @@ async def test_apply_profile_hides_and_restores_only_its_own(registry_hass):
     assert profile_hidden_entities(registry, "entry-1") == [temp_high.entity_id]
 
     # Idempotent.
-    assert apply_profile(registry, "entry-1", rules) == {"hidden": [], "shown": []}
+    assert apply_profile(registry, "entry-1", rules) == {"hidden": [], "shown": [], "reasons": {}}
 
     # Full view restores only what the profile hid.
     changed = apply_profile(registry, "entry-1", None)
@@ -252,10 +252,10 @@ async def test_full_view_start_does_not_touch_foreign_integration_hidden(registr
     temp_high = _register(registry, "number", f"{U}dhw1_temp_high")
     registry.async_update_entity(temp_high.entity_id, hidden_by=er.RegistryEntryHider.INTEGRATION)
 
-    assert apply_profile(registry, "entry-1", None) == {"hidden": [], "shown": []}
+    assert apply_profile(registry, "entry-1", None) == {"hidden": [], "shown": [], "reasons": {}}
     # Profile view: both are not owned by the profile.
     apply_profile(registry, "entry-1", _rules({}))
-    assert apply_profile(registry, "entry-1", None) == {"hidden": [], "shown": []}
+    assert apply_profile(registry, "entry-1", None) == {"hidden": [], "shown": [], "reasons": {}}
     assert _hidden_by(registry, boiler.entity_id) is er.RegistryEntryHider.INTEGRATION
     assert _hidden_by(registry, temp_high.entity_id) is er.RegistryEntryHider.INTEGRATION
 
@@ -269,7 +269,7 @@ async def test_user_unhide_survives_reapply(registry_hass):
     apply_profile(registry, "entry-1", rules)
     registry.async_update_entity(temp_high.entity_id, hidden_by=None)
 
-    assert apply_profile(registry, "entry-1", rules) == {"hidden": [], "shown": []}
+    assert apply_profile(registry, "entry-1", rules) == {"hidden": [], "shown": [], "reasons": {}}
     assert _hidden_by(registry, temp_high.entity_id) is None
 
 
@@ -388,6 +388,9 @@ def _options_flow(options, hot_water_system="instant", fresh=True, confirmed=Non
         def _hidden_by_profile(self):
             return "-"
 
+        def _preview(self, options):
+            return None
+
     flow = _Flow()
     gateway = _gateway(detected=hot_water_system, fresh=fresh)
     data = {GATEWAY: gateway}
@@ -484,3 +487,58 @@ async def test_profile_reapplied_only_when_needed(registry_hass, monkeypatch):
     entry.options = {"view": "profile", "room_valves": "external"}
     await integration._async_entry_updated(registry_hass, entry)
     assert spy.call_count == 2
+
+
+@pytest.mark.asyncio
+async def test_options_flow_previews_changes_before_saving(registry_hass):
+    """A selection that changes visibility needs a confirmation; nothing is written before."""
+    registry = er.async_get(registry_hass)
+    temp_high = _register(registry, "number", f"{U}dhw1_temp_high")
+    valve = _register(registry, "sensor", f"{U}zn1_valve_position")
+    entry = SimpleNamespace(options={"view": "full"}, data={"uuid": U}, entry_id="entry-1")
+
+    class _Flow(BoschOptionsFlow):
+        config_entry = entry
+
+    flow = _Flow()
+    flow.hass = registry_hass
+    registry_hass.data[DOMAIN] = {U: {GATEWAY: _gateway()}}
+
+    result = await flow.async_step_init(
+        {
+            "view": "profile",
+            "dhw_system": "auto",
+            "room_valves": "external",
+            "window_detection": "from_profile",
+        }
+    )
+
+    assert result["type"] == "form"
+    assert result["step_id"] == "confirm"
+    hide = result["description_placeholders"]["hide"]
+    assert temp_high.entity_id in hide and valve.entity_id in hide
+    assert REASON_INSTANT_DHW in hide
+    assert _hidden_by(registry, temp_high.entity_id) is None  # preview only
+
+    result = await flow.async_step_confirm({})
+    assert result["type"] == "create_entry"
+    assert result["data"]["view"] == "profile"
+
+
+@pytest.mark.asyncio
+async def test_options_flow_saves_directly_without_visibility_change(registry_hass):
+    _register(er.async_get(registry_hass), "number", f"{U}dhw1_temp_high")
+    entry = SimpleNamespace(options={"view": "full"}, data={"uuid": U}, entry_id="entry-1")
+
+    class _Flow(BoschOptionsFlow):
+        config_entry = entry
+
+    flow = _Flow()
+    flow.hass = registry_hass
+    registry_hass.data[DOMAIN] = {U: {GATEWAY: _gateway()}}
+
+    result = await flow.async_step_init(
+        {"view": "full", "dhw_system": "auto", "room_valves": "external",
+         "window_detection": "from_profile"}
+    )
+    assert result["type"] == "create_entry"

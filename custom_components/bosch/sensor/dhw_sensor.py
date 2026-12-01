@@ -11,7 +11,6 @@ from homeassistant.const import UnitOfTemperature
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from ..bosch_entity import BoschCoordinatorEntity, BoschEntity, resolve_source_path
-from ..const import DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -100,16 +99,6 @@ class RestDhwSensor(BoschCoordinatorEntity, BoschEntity, SensorEntity):
         # Set name
         self._name = name_suffix
         self._name_prefix = ""
-
-    @property
-    def device_name(self):
-        """Return device name."""
-        return self._dhw.name
-
-    @property
-    def _domain_identifier(self):
-        """Return unique device identifier for this DHW circuit."""
-        return {(DOMAIN, self._dhw.id, self._uuid)}
 
     @property
     def enabled_default(self) -> bool:

@@ -10,6 +10,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+import custom_components.bosch  # noqa: F401  (real submodules for the stub loaders)
+
 
 def test_coordinator_is_stored_in_hass_data():
     """Verify the COORDINATOR constant exists."""

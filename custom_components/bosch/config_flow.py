@@ -27,9 +27,11 @@ from .profile import (
     ROOM_VALVES_OPTIONS,
     VIEW_OPTIONS,
     WINDOW_DETECTION_OPTIONS,
+    apply_profile,
     fresh_dhw_systems,
     profile_hidden_entities,
     profile_options,
+    rules_for_gateway,
 )
 from .exceptions import PointTTransientError
 
@@ -442,7 +444,13 @@ class BoschOptionsFlow(config_entries.OptionsFlow):
     async def async_step_init(self, user_input=None):
         """Show and store the system profile."""
         if user_input is not None:
-            return self.async_create_entry(data={**self.config_entry.options, **user_input})
+            new_options = {**self.config_entry.options, **user_input}
+            preview = self._preview(new_options)
+            if preview is None or not (preview["hidden"] or preview["shown"]):
+                return self.async_create_entry(data=new_options)
+            self._pending_options = new_options
+            self._preview_result = preview
+            return await self.async_step_confirm()
 
         current = profile_options(dict(self.config_entry.options))
         detected, last_confirmed = self._detected_dhw_system()
@@ -480,6 +488,36 @@ class BoschOptionsFlow(config_entries.OptionsFlow):
                 "last_dhw": last_confirmed,
                 "hidden": self._hidden_by_profile(),
             },
+        )
+
+    async def async_step_confirm(self, user_input=None):
+        """Show which entities the new selection hides/shows before saving."""
+        if user_input is not None:
+            return self.async_create_entry(data=self._pending_options)
+        preview = self._preview_result
+        hidden = "\n".join(
+            f"- `{entity_id}` ({preview['reasons'].get(entity_id, '')})"
+            for entity_id in preview["hidden"]
+        ) or "-"
+        shown = "\n".join(f"- `{entity_id}`" for entity_id in preview["shown"]) or "-"
+        return self.async_show_form(
+            step_id="confirm",
+            data_schema=vol.Schema({}),
+            description_placeholders={"hide": hidden, "show": shown},
+        )
+
+    def _preview(self, options: dict) -> dict | None:
+        """Dry run of the profile with `options`; None without a loaded gateway."""
+        data = self._runtime_data()
+        gateway = data.get(GATEWAY)
+        if gateway is None:
+            return None
+        confirmed = data.get("profile_state", {}).get("confirmed_dhw", {})
+        rules = rules_for_gateway(
+            self.config_entry.data.get(UUID), options, gateway, confirmed
+        )
+        return apply_profile(
+            er.async_get(self.hass), self.config_entry.entry_id, rules, dry_run=True
         )
 
     def _runtime_data(self) -> dict:

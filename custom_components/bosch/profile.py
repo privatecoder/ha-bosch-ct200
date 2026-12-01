@@ -197,7 +197,11 @@ DECISION_SHOW = "show"
 
 
 def apply_profile(
-    registry: er.EntityRegistry, config_entry_id: str, rules: ProfileRules | None
+    registry: er.EntityRegistry,
+    config_entry_id: str,
+    rules: ProfileRules | None,
+    *,
+    dry_run: bool = False,
 ) -> dict:
     """Apply the profile decisions to this entry's entities.
 
@@ -212,9 +216,11 @@ def apply_profile(
 
     An unchanged decision does nothing, so a user who un-hides a profile
     entity keeps it visible; a first start in the full view is a no-op.
-    Returns {"hidden": [...], "shown": [...]} entity IDs changed by this call.
+    Returns {"hidden": [...], "shown": [...]} entity IDs changed by this call
+    and "reasons" {entity_id: reason} for the hidden ones. With `dry_run`
+    nothing is written (preview).
     """
-    changed = {"hidden": [], "shown": []}
+    changed = {"hidden": [], "shown": [], "reasons": {}}
     for entry in er.async_entries_for_config_entry(registry, config_entry_id):
         if rules is None:
             hide, reason = False, None
@@ -231,21 +237,26 @@ def apply_profile(
 
         if decision == DECISION_HIDE:
             if entry.hidden_by is None:
-                registry.async_update_entity(
-                    entry.entity_id, hidden_by=er.RegistryEntryHider.INTEGRATION
-                )
+                if not dry_run:
+                    registry.async_update_entity(
+                        entry.entity_id, hidden_by=er.RegistryEntryHider.INTEGRATION
+                    )
+                    _LOGGER.info("Profile view: hiding %s (%s)", entry.entity_id, reason)
                 owned = True
                 changed["hidden"].append(entry.entity_id)
-                _LOGGER.info("Profile view: hiding %s (%s)", entry.entity_id, reason)
+                changed["reasons"][entry.entity_id] = reason
             else:
                 owned = False
         else:
             if owned and entry.hidden_by is er.RegistryEntryHider.INTEGRATION:
-                registry.async_update_entity(entry.entity_id, hidden_by=None)
+                if not dry_run:
+                    registry.async_update_entity(entry.entity_id, hidden_by=None)
+                    _LOGGER.info("Profile view: showing %s", entry.entity_id)
                 changed["shown"].append(entry.entity_id)
-                _LOGGER.info("Profile view: showing %s", entry.entity_id)
             owned = False
 
+        if dry_run:
+            continue
         registry.async_update_entity_options(
             entry.entity_id,
             PROFILE_OPTIONS_KEY,

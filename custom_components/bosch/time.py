@@ -125,16 +125,6 @@ class RestDhwThermalDisinfectTime(BoschCoordinatorEntity, BoschEntity, TimeEntit
         self._name = "Thermal Disinfect Time"
 
     @property
-    def device_name(self):
-        """Return device name."""
-        return self._dhw.name
-
-    @property
-    def _domain_identifier(self):
-        """Return unique device identifier for this DHW circuit."""
-        return {(DOMAIN, self._dhw.id, self._uuid)}
-
-    @property
     def native_value(self) -> dt_time | None:
         """Return the configured start time."""
         if not self._dhw or not self._dhw.update_initialized:

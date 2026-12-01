@@ -118,6 +118,10 @@
           "room_valves": "Extern: Ein anderer Regler (z. B. Homematic IP) steuert die Raumventile.",
           "window_detection": "Funktioniert nur mit Bosch-Thermostatventilen. Ein Fensterkontakt eines anderen Systems zählt nicht."
         }
+      },
+      "confirm": {
+        "title": "Änderungen bestätigen",
+        "description": "Beim Speichern ändert sich die Sichtbarkeit dieser Entitäten (an den CT200 wird nichts geschrieben).\n\n**Wird ausgeblendet:**\n{hide}\n\n**Wird wieder eingeblendet:**\n{show}\n\nAktionen mit einem Gerät, Bereich oder Label als Ziel überspringen ausgeblendete Entitäten."
       }
     }
   },
@@ -150,6 +154,23 @@
         "supported": "Unterstützt",
         "unsupported": "Nicht unterstützt"
       }
+    }
+  },
+  "device": {
+    "ct200": {
+      "name": "Bedienteil EasyControl CT200"
+    },
+    "zone": {
+      "name": "Heizzone {name}"
+    },
+    "heating_circuit": {
+      "name": "Heizkreis {number}"
+    },
+    "dhw": {
+      "name": "Warmwasser {number}"
+    },
+    "heat_source": {
+      "name": "Wärmeerzeuger"
     }
   }
 }

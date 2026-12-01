@@ -54,7 +54,9 @@ How entities are hidden:
 - The profile only reverts what it hid itself. Entities you hid yourself are never
   touched, and an entity you show again stays visible as long as the profile decision for
   it does not change.
-- The options dialog lists the entities the profile currently hides.
+- The options dialog lists the entities the profile currently hides. Before saving a
+  selection that changes visibility, a confirmation step lists the entities that will be
+  hidden (with the reason) or shown again.
 - If the CT200 does not report its DHW type at startup, DHW entities keep their current
   visibility; the profile is applied as soon as the type is reported.
 - Operating modes (manual/automatic, boost, night or summer/winter switching) are not
@@ -63,7 +65,48 @@ How entities are hidden:
 New installations start with the profile view; existing installations keep the full
 view until you switch.
 
+### Devices
+
+| Device | Contents |
+|---|---|
+| EasyControl CT200 | Control unit: display, child lock, away mode, window detection settings, indoor and outdoor temperature |
+| Zone *name* | Room climate entity, manual setpoint, clock program and override |
+| Heating circuit *n* | Heating curve, supply limits and setpoint, boost, night and summer/winter switching |
+| Hot water *n* | DHW mode, temperature and settings |
+| Heat source | Boiler temperatures, burner, modulation, starts, errors |
+
+Device names are translated (e.g. German: *Bedienteil EasyControl CT200*, *Heizzone …*,
+*Heizkreis 1*, *Warmwasser 1*, *Wärmeerzeuger*). Names you set yourself are kept.
+
+### Values that depend on the operating mode
+
+Some values only mean something in a certain mode. They are never hidden; instead:
+
+- **Shown as unknown** while not applicable (instead of placeholders like 0 °C or 0 min):
+  next setpoint, time to next setpoint and optimum start outside the zone's automatic
+  mode, the clock override setpoint when no override is active, the remaining boost time
+  while boost is off.
+- **Settings keep their value** and get the attributes `applies` and `inactive_reason`:
+  manual setpoint (manual mode), clock program and heat-up rate (automatic mode), night
+  threshold (night switch off), summer/winter threshold (switch not automatic), window
+  detection duration and temperature (window detection off).
+
+If the mode itself is unknown or stale, the values are shown unchanged.
+
 ## Upgrade notes
+
+### v0.5.0
+
+- **Device layout.** The CT200 and the former *Thermostat* device are one root device
+  (*EasyControl CT200*); zone, heating circuit, hot water and heat source are its
+  sub-devices with translated names. Existing devices are migrated in place: device IDs,
+  areas, your own names, entity IDs and history are kept.
+- **Entity names** are now short and prefixed by the device name (e.g. *Heizkreis 1
+  Heating Curve Min*). Only the displayed names change; entity IDs stay the same. The
+  zone climate entity is named after its zone device.
+- **Mode-dependent values** show *unknown* when they do not apply (see *Configuration*).
+  Automations that compared e.g. the next setpoint with 0 should check for `unknown`.
+- The system profile dialog previews visibility changes before saving.
 
 ### v0.4.0
 

@@ -2,7 +2,7 @@
 from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .const import DOMAIN
+from .devices import device_info_for, heat_source_device_info
 
 
 class BoschCoordinatorEntity(CoordinatorEntity):
@@ -31,7 +31,13 @@ class BoschCoordinatorEntity(CoordinatorEntity):
 
 
 class BoschEntity:
-    """Bosch base entity class."""
+    """Bosch base entity class.
+
+    Entity names are short and prefixed by the (translated) device name;
+    the device is derived from the backing object (see devices.py).
+    """
+
+    _attr_has_entity_name = True
 
     def __init__(self, **kwargs):
         """Initialize the entity."""
@@ -48,15 +54,7 @@ class BoschEntity:
     @property
     def device_info(self) -> DeviceInfo:
         """Get attributes about the device."""
-        return DeviceInfo(
-            identifiers=self._domain_identifier,
-            manufacturer=self._gateway.device_model,
-            model=self._gateway.device_type,
-            name=self.device_name,
-            sw_version=self._gateway.firmware,
-            hw_version=self._uuid,
-            via_device=(DOMAIN, self._uuid),
-        )
+        return device_info_for(self._uuid, self._gateway, self._bosch_object)
 
 
 def resolve_source_path(bosch_object, attribute: str) -> str | None:
@@ -93,13 +91,7 @@ class BoschHeatSourceEntity(BoschCoordinatorEntity):
             for path in (heat_source.source_path(source) for source in description.extra_sources)
             if path
         )
-        self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, f"{uuid}_{heat_source.id}")},
-            manufacturer="Bosch",
-            model="Heat source",
-            name="Heat source",
-            via_device=(DOMAIN, uuid),
-        )
+        self._attr_device_info = heat_source_device_info(uuid, heat_source.id)
 
     @property
     def available(self) -> bool:

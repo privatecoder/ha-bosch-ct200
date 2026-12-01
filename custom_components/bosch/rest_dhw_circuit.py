@@ -27,6 +27,9 @@ def _as_float(data: dict[str, Any] | None) -> float | None:
 class RestDhwCircuit:
     """DHW wrapper for modeled CT200 resources."""
 
+    # Device registry kind (see devices.py).
+    device_kind = "dhw"
+
     # Property name -> resource path suffix below /dhwCircuits/{dhw_id}.
     SOURCE_PATHS = {
         "actual_temp": "actualTemp",
