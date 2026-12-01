@@ -7,6 +7,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
 from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
@@ -31,6 +32,7 @@ from .const import (
     UUID,
 )
 from .energy_history import async_setup_energy_import
+from .profile import apply_profile, rules_for_gateway, update_confirmed_dhw
 from .exceptions import PointTTransientError
 from .pointt_rest_client import PointTRestClient
 from .rest_gateway_wrapper import RestGatewayWrapper
@@ -166,11 +168,60 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     )
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    # System profile: only registry visibility, re-applied without a reload.
+    _async_setup_profile(hass, entry, coordinator)
     async_register_services(hass, entry)
     # Energy history -> HA long-term statistics: background task now and
     # every 6 h; never part of (or blocking) the coordinator poll.
     domain_data[uuid][ENERGY] = async_setup_energy_import(hass, entry, client, uuid)
     return True
+
+
+PROFILE_STATE = "profile_state"
+
+
+def _async_apply_profile(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Hide or show entities according to the system profile options."""
+    uuid = entry.data[UUID]
+    data = hass.data.get(DOMAIN, {}).get(uuid)
+    if not data:
+        return
+    state = data.setdefault(PROFILE_STATE, {"confirmed_dhw": {}, "options": None})
+    update_confirmed_dhw(state["confirmed_dhw"], data[GATEWAY])
+    options = dict(entry.options)
+    state["options"] = options
+    rules = rules_for_gateway(uuid, options, data[GATEWAY], state["confirmed_dhw"])
+    apply_profile(er.async_get(hass), entry.entry_id, rules)
+
+
+def _async_setup_profile(hass: HomeAssistant, entry: ConfigEntry, coordinator) -> None:
+    """Apply the profile now, after newly confirmed DHW types and option changes."""
+    _async_apply_profile(hass, entry)
+    uuid = entry.data[UUID]
+
+    def _coordinator_updated() -> None:
+        # Re-apply only when a DHW type is newly confirmed (e.g. missing at
+        # startup); a missing value never clears the last confirmed one.
+        data = hass.data.get(DOMAIN, {}).get(uuid)
+        if not data:
+            return
+        state = data.setdefault(PROFILE_STATE, {"confirmed_dhw": {}, "options": None})
+        if update_confirmed_dhw(state["confirmed_dhw"], data[GATEWAY]):
+            _async_apply_profile(hass, entry)
+
+    entry.async_on_unload(coordinator.async_add_listener(_coordinator_updated))
+    # Token updates also fire the entry listener; act only on option changes.
+    entry.async_on_unload(entry.add_update_listener(_async_entry_updated))
+
+
+async def _async_entry_updated(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Re-apply the system profile when the options changed."""
+    data = hass.data.get(DOMAIN, {}).get(entry.data[UUID])
+    if not data:
+        return
+    if data.get(PROFILE_STATE, {}).get("options") == dict(entry.options):
+        return
+    _async_apply_profile(hass, entry)
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:

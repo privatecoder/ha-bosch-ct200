@@ -100,5 +100,56 @@
         "name": "Maintenance request"
       }
     }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "System profile",
+        "description": "Describe the installed equipment. In the **profile view** the integration hides entities that cannot apply to this equipment. Hidden entities keep their state and history and can still be used by their entity ID, but actions that target a device, area or label skip them. Nothing is written to the CT200.\n\nDHW type reported by the CT200: **{detected_dhw}** (last confirmed: {last_dhw})\n\nCurrently hidden by the profile:\n{hidden}",
+        "data": {
+          "view": "View",
+          "dhw_system": "Domestic hot water",
+          "room_valves": "Who drives the room valves?",
+          "window_detection": "Bosch open window detection"
+        },
+        "data_description": {
+          "view": "Profile view hides irrelevant entities. Full view re-shows only what the profile hid.",
+          "dhw_system": "Automatic uses the type reported by the CT200 (instantaneous = combi boiler). A heating buffer tank does not count as DHW storage.",
+          "room_valves": "External: another controller (e.g. Homematic IP) drives the room valves.",
+          "window_detection": "Works only with Bosch thermostatic valves. A third-party window contact does not count."
+        }
+      }
+    }
+  },
+  "selector": {
+    "view": {
+      "options": {
+        "full": "Full",
+        "profile": "System profile"
+      }
+    },
+    "dhw_system": {
+      "options": {
+        "auto": "Automatic (from CT200)",
+        "instant": "Instantaneous / combi boiler",
+        "storage": "DHW storage tank",
+        "none": "No hot water"
+      }
+    },
+    "room_valves": {
+      "options": {
+        "unknown": "Unknown",
+        "external": "External controller",
+        "bosch": "Bosch thermostatic valves",
+        "mixed": "Mixed"
+      }
+    },
+    "window_detection": {
+      "options": {
+        "from_profile": "From system profile",
+        "supported": "Supported",
+        "unsupported": "Not supported"
+      }
+    }
   }
 }

@@ -100,5 +100,56 @@
         "name": "Wartungsanforderung"
       }
     }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Anlagenprofil",
+        "description": "Beschreibe die vorhandene Ausstattung. In der **Profilansicht** blendet die Integration Entitäten aus, die für diese Ausstattung nicht gelten. Ausgeblendete Entitäten behalten Zustand und Verlauf und bleiben über ihre Entity-ID nutzbar; Aktionen, die ein Gerät, einen Bereich oder ein Label als Ziel haben, überspringen sie aber. An den CT200 wird nichts geschrieben.\n\nVom CT200 gemeldete Warmwasser-Bauart: **{detected_dhw}** (zuletzt bestätigt: {last_dhw})\n\nDerzeit vom Profil ausgeblendet:\n{hidden}",
+        "data": {
+          "view": "Ansicht",
+          "dhw_system": "Warmwasserbereitung",
+          "room_valves": "Wer regelt die Raumventile?",
+          "window_detection": "Bosch-Fenstererkennung"
+        },
+        "data_description": {
+          "view": "Die Profilansicht blendet nicht zutreffende Entitäten aus. „Vollständig“ macht nur die vom Profil ausgeblendeten wieder sichtbar.",
+          "dhw_system": "Automatisch nutzt die vom CT200 gemeldete Bauart (Durchlauf = Kombigerät). Ein Heizungs-Pufferspeicher zählt nicht als Warmwasserspeicher.",
+          "room_valves": "Extern: Ein anderer Regler (z. B. Homematic IP) steuert die Raumventile.",
+          "window_detection": "Funktioniert nur mit Bosch-Thermostatventilen. Ein Fensterkontakt eines anderen Systems zählt nicht."
+        }
+      }
+    }
+  },
+  "selector": {
+    "view": {
+      "options": {
+        "full": "Vollständig",
+        "profile": "Anlagenprofil"
+      }
+    },
+    "dhw_system": {
+      "options": {
+        "auto": "Automatisch (vom CT200)",
+        "instant": "Durchlauf / Kombigerät",
+        "storage": "Warmwasserspeicher",
+        "none": "Kein Warmwasser"
+      }
+    },
+    "room_valves": {
+      "options": {
+        "unknown": "Unbekannt",
+        "external": "Externer Regler",
+        "bosch": "Bosch-Thermostatventile",
+        "mixed": "Gemischt"
+      }
+    },
+    "window_detection": {
+      "options": {
+        "from_profile": "Aus Anlagenprofil",
+        "supported": "Unterstützt",
+        "unsupported": "Nicht unterstützt"
+      }
+    }
   }
 }
