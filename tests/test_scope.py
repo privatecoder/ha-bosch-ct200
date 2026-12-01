@@ -251,3 +251,47 @@ async def test_options_flow_changed_groups_become_custom(registry_hass):
     assert result["description_placeholders"]["added"] == "–"
     result = await flow.async_step_confirm({})
     assert result["data"] == {"preset": "custom", "groups": ["boost", "away"]}
+
+
+@pytest.mark.parametrize(
+    ("unique_id", "member"),
+    [
+        (f"{U}dhw1_temp_high", ("dhw", "temp_high")),
+        (f"{U}zn1_valve_position", ("zone", "valve_position")),
+        (f"{U}hc1_boost_mode", ("heating_circuit", "boost_mode")),
+        (f"{U}_system_child_lock", ("system", "child_lock")),
+        (f"{U}_system_outdoor_temperature", None),  # core
+        (f"{U}zn1", None),  # climate
+        (f"{U}_hs1_flame", None),
+        (f"other{U}dhw1_temp_high", None),
+    ],
+)
+def test_member_of_unique_id(unique_id, member):
+    from custom_components.bosch.scope import member_of_unique_id
+
+    assert member_of_unique_id(U, unique_id) == member
+
+
+@pytest.mark.asyncio
+async def test_preview_without_loaded_gateway(registry_hass):
+    """Removals are announced from the registry even if the integration is not loaded."""
+    registry = er.async_get(registry_hass)
+    temp_high = _register(registry, "number", f"{U}dhw1_temp_high")
+    registry.async_update_entity(temp_high.entity_id, new_entity_id="number.my_storage")
+    registry_hass.data[DOMAIN] = {}
+    flow = _flow(registry_hass, {"preset": "all"})
+    await flow.async_step_init({"preset": "combi_external_rooms"})
+    result = await flow.async_step_groups({"groups": PRESETS["combi_external_rooms"]})
+    assert "number.my_storage" in result["description_placeholders"]["removed"]
+    first = await flow.async_step_init()
+    assert first["description_placeholders"] == {"detected_dhw": "–"}
+
+
+@pytest.mark.asyncio
+async def test_stale_dhw_type_not_shown_as_current(registry_hass):
+    gateway = _gateway()
+    gateway.dhw_circuits[0]._hot_water_system = "instant"
+    gateway.is_path_fresh = lambda path: False
+    registry_hass.data[DOMAIN] = {U: {GATEWAY: gateway}}
+    result = await _flow(registry_hass, {}).async_step_init()
+    assert result["description_placeholders"] == {"detected_dhw": "–"}

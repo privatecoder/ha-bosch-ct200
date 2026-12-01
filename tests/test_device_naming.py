@@ -106,8 +106,18 @@ def test_climate_is_named_after_its_zone_device():
 
 
 @pytest.mark.asyncio
-async def test_only_stale_devices_can_be_removed():
+async def test_only_stale_empty_devices_can_be_removed(monkeypatch):
     import custom_components.bosch as integration
+
+    registry_entries = [SimpleNamespace(device_id="still-used")]
+    monkeypatch.setattr(
+        integration,
+        "er",
+        SimpleNamespace(
+            async_get=lambda hass: None,
+            async_entries_for_config_entry=lambda registry, entry_id: registry_entries,
+        ),
+    )
 
     gateway = SimpleNamespace(
         zones=[SimpleNamespace(id="zn1")],
@@ -116,10 +126,10 @@ async def test_only_stale_devices_can_be_removed():
         heat_sources=[SimpleNamespace(id="hs1")],
     )
     hass = SimpleNamespace(data={DOMAIN: {U: {"gateway": gateway}}})
-    entry = SimpleNamespace(data={"uuid": U})
+    entry = SimpleNamespace(data={"uuid": U}, entry_id="entry-1")
 
-    def device(*identifiers):
-        return SimpleNamespace(identifiers=set(identifiers))
+    def device(*identifiers, device_id="old"):
+        return SimpleNamespace(identifiers=set(identifiers), id=device_id)
 
     for current in [(DOMAIN, f"{U}_ct200"), (DOMAIN, f"{U}_zn1"), (DOMAIN, f"{U}_hs1")]:
         assert not await integration.async_remove_config_entry_device(hass, entry, device(current))
@@ -127,6 +137,10 @@ async def test_only_stale_devices_can_be_removed():
     assert await integration.async_remove_config_entry_device(hass, entry, device((DOMAIN, U)))
     assert await integration.async_remove_config_entry_device(
         hass, entry, device((DOMAIN, "zn1", U))
+    )
+    # An old device that still holds an entity of this entry stays.
+    assert not await integration.async_remove_config_entry_device(
+        hass, entry, device((DOMAIN, U), device_id="still-used")
     )
     # Not loaded: refuse.
     assert not await integration.async_remove_config_entry_device(

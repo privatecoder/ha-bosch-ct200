@@ -26,7 +26,7 @@ from .scope import (
     PRESET_OPTIONS,
     PRESETS,
     enabled_groups,
-    excluded_unique_ids,
+    is_unique_id_excluded,
 )
 from .exceptions import PointTTransientError
 
@@ -508,19 +508,20 @@ class BoschOptionsFlow(config_entries.OptionsFlow):
         )
 
     def _preview(self, new_options: dict) -> tuple[list[str], list[str]]:
-        """(entity IDs that will be removed, groups that will be added)."""
+        """(entity IDs that will be removed, groups that will be added).
+
+        Computed from the entity registry alone, so it also works while the
+        integration is not loaded.
+        """
         old_groups = enabled_groups(dict(self.config_entry.options))
         new_groups = enabled_groups(new_options)
         added = [g for g in ALL_GROUPS if g in new_groups - old_groups]
-        gateway = self._runtime_data().get(GATEWAY)
-        if gateway is None:
-            return [], added
-        excluded = excluded_unique_ids(self.config_entry.data[UUID], new_options, gateway)
+        uuid = self.config_entry.data[UUID]
         registry = er.async_get(self.hass)
         removed = sorted(
             entry.entity_id
             for entry in er.async_entries_for_config_entry(registry, self.config_entry.entry_id)
-            if entry.unique_id in excluded
+            if is_unique_id_excluded(uuid, entry.unique_id, new_options)
         )
         return removed, added
 
@@ -529,15 +530,15 @@ class BoschOptionsFlow(config_entries.OptionsFlow):
         return data if isinstance(data, dict) else {}
 
     def _detected_dhw_system(self) -> str:
-        """hotWaterSystem as reported by the CT200 ('–' if unknown)."""
+        """Fresh hotWaterSystem as reported by the CT200 ('–' if unknown/stale)."""
         gateway = self._runtime_data().get(GATEWAY)
         if gateway is None:
             return "–"
-        values = [
-            str(dhw.hot_water_system)
-            for dhw in gateway.dhw_circuits
-            if getattr(dhw, "hot_water_system", None)
-        ]
+        values = []
+        for dhw in gateway.dhw_circuits:
+            source = dhw.source_path("hot_water_system")
+            if source and gateway.is_path_fresh(source) and dhw.hot_water_system:
+                values.append(str(dhw.hot_water_system))
         return ", ".join(values) or "–"
 
 

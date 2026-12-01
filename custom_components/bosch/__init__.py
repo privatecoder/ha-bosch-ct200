@@ -33,7 +33,7 @@ from .const import (
 )
 from .devices import provided_identifiers, root_device_info
 from .energy_history import async_setup_energy_import
-from .scope import excluded_paths, excluded_unique_ids
+from .scope import excluded_paths, is_unique_id_excluded
 from .exceptions import PointTTransientError
 from .pointt_rest_client import PointTRestClient
 from .rest_gateway_wrapper import RestGatewayWrapper
@@ -188,11 +188,10 @@ def _async_remove_out_of_scope_entities(hass: HomeAssistant, entry: ConfigEntry)
     settings when the group is selected again.
     """
     uuid = entry.data[UUID]
-    gateway = hass.data[DOMAIN][uuid][GATEWAY]
-    excluded = excluded_unique_ids(uuid, dict(entry.options), gateway)
+    options = dict(entry.options)
     registry = er.async_get(hass)
     for registry_entry in er.async_entries_for_config_entry(registry, entry.entry_id):
-        if registry_entry.unique_id in excluded:
+        if is_unique_id_excluded(uuid, registry_entry.unique_id, options):
             _LOGGER.info("Removing %s (feature group not selected)", registry_entry.entity_id)
             registry.async_remove(registry_entry.entity_id)
 
@@ -232,4 +231,11 @@ async def async_remove_config_entry_device(
     if not data:
         return False
     provided = provided_identifiers(entry.data[UUID], data[GATEWAY])
-    return not any(identifier in provided for identifier in device_entry.identifiers)
+    if any(identifier in provided for identifier in device_entry.identifiers):
+        return False
+    # Only empty devices: no entity of this entry may still belong to it.
+    registry = er.async_get(hass)
+    return not any(
+        registry_entry.device_id == device_entry.id
+        for registry_entry in er.async_entries_for_config_entry(registry, entry.entry_id)
+    )

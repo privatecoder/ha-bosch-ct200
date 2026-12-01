@@ -16,7 +16,8 @@ The integration is modeled-only and uses a coordinator-based, bulk-first refresh
 
 ## Requirements
 
-- Home Assistant 2024.12+ (as declared in `hacs.json`)
+- Home Assistant 2025.7+ (as declared in `hacs.json`; needed to restore entity IDs and
+  settings when a feature group is selected again)
 - Python 3.12+
 - A Bosch account that can access the CT200 through SingleKey ID / PointT
 
@@ -63,7 +64,10 @@ temperature and humidity) are always created.
 
 - Entities of unselected groups are not created and their values are not polled.
 - Their registry entries are removed; history stays in the recorder. Selecting the group
-  again brings them back with the same entity ID and your settings.
+  again brings them back with the same entity ID and your settings (name, area, labels,
+  visibility), provided that entity ID has not been taken by another entity meanwhile.
+- The confirmation lists the entities that will be removed, also while the integration
+  is not loaded.
 - The first page shows the DHW type the CT200 reports (`instant` = combi boiler).
 
 ### Devices
@@ -108,11 +112,15 @@ values are shown unchanged without these attributes.
   upgrade all groups are selected until you choose a preset.
 - **Device layout.** One root device *EasyControl CT200* (the former *Bosch CT200* hub
   and *Thermostat* device) with the sub-devices zone, heating circuit, hot water and heat
-  source, all with translated names and new device identifiers. Entities move to the new
-  devices automatically; entity IDs and history are kept. The old devices stay empty and
-  can be deleted under *Settings → Devices*. There is no automatic migration: areas or
-  names you set on the old devices, and automations that target them by device, have to
-  be moved to the new devices.
+  source, all with translated names. Root, zone, heating circuit and hot water get new
+  device identifiers (the heat source keeps its device). Entities move to the new devices
+  automatically; entity IDs and history are kept. The old devices stay empty and can be
+  deleted under *Settings → Devices* (only once no entity of the integration is left on
+  them). There is no automatic migration: areas or names you set on the old devices, and
+  automations that target them by device, have to be moved to the new devices.
+- **Recommended order:** upgrade and keep all groups selected (default) → move areas,
+  names and device-based automations to the new devices and delete the old ones → show
+  entities hidden by the v0.4.0 profile again (*hidden by integration*) → choose a preset.
 - **Entity names** are short and prefixed by the device name (e.g. *Heizkreis 1 Heating
   Curve Min*); only displayed names change. The zone climate entity is named after its
   zone device.

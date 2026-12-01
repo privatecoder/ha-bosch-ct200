@@ -10,6 +10,7 @@ boiler data, outdoor/indoor temperature) are always created.
 from __future__ import annotations
 
 from collections.abc import Iterable
+import re
 
 OPT_PRESET = "preset"
 OPT_GROUPS = "groups"
@@ -210,3 +211,28 @@ def in_scope(config_entry, gateway, entities: list) -> list:
         config_entry.data["uuid"], dict(config_entry.options), gateway
     )
     return [entity for entity in entities if entity.unique_id not in excluded]
+
+
+def member_of_unique_id(uuid: str, unique_id: str) -> tuple[str, str] | None:
+    """Return (kind, key) of a group member unique ID of this gateway, else None.
+
+    Works on registry data alone (no loaded gateway needed).
+    """
+    if not unique_id.startswith(uuid):
+        return None
+    rest = unique_id[len(uuid):]
+    if rest.startswith("_system_"):
+        member = ("system", rest[len("_system_"):])
+        return member if member in GROUP_OF else None
+    match = re.fullmatch(r"(zn|hc|dhw)\d+_(.+)", rest)
+    if not match:
+        return None
+    kind = {"zn": "zone", "hc": "heating_circuit", "dhw": "dhw"}[match.group(1)]
+    member = (kind, match.group(2))
+    return member if member in GROUP_OF else None
+
+
+def is_unique_id_excluded(uuid: str, unique_id: str, options: dict | None) -> bool:
+    """True if the entity belongs to a feature group that is not selected."""
+    member = member_of_unique_id(uuid, unique_id)
+    return member is not None and GROUP_OF[member] not in enabled_groups(options)
