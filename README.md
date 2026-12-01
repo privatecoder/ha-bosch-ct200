@@ -39,19 +39,24 @@ CT200.
 
 | Option | Values | Effect in the profile view |
 |---|---|---|
-| View | Full (all entities) / System profile | Full shows everything. System profile hides entities that cannot apply to the equipment below. |
+| View | Full / System profile | System profile hides entities that cannot apply to the equipment below. Full shows again what the profile hid (entities you hid or disabled yourself stay as they are). |
 | Domestic hot water | Automatic (from CT200) / Instantaneous (combi) / DHW storage tank / No hot water | Instantaneous hides extra DHW, its duration, the storage temperature level and thermal disinfection. *No hot water* hides all DHW entities. Automatic uses the type the CT200 reports (`hotWaterSystem`); only `instant` is recognized, storage is never inferred. A heating buffer tank is not a DHW storage tank. |
-| Who drives the room valves? | Unknown / External controller / Bosch thermostatic valves / Mixed | External hides the zone valve position (the CT200 then only controls the boiler, e.g. with Homematic IP room control). |
-| Bosch open window detection | From system profile / Supported / Not supported | Not supported hides the zone and system window detection entities. *From system profile* means not supported for external valves, supported for Bosch or mixed valves, unchanged when unknown. A third-party window contact does not count. |
+| Who drives the room valves? | Unknown / External controller / Bosch thermostatic valves / Mixed | External (another controller, e.g. Homematic IP, drives the room valves) hides the zone valve position. |
+| Bosch open window detection | From system profile / Supported / Not supported | Not supported hides the zone and system window detection entities. *From system profile* means not supported for external valves and shown for Bosch, mixed or unknown valves. A third-party window contact does not count. |
 
 How entities are hidden:
 
 - Hidden entities are marked *hidden by integration* in the entity registry. They keep
-  their state, history and statistics, and stay reachable under **Settings → Entities**.
-- Entities you hid yourself are never touched. Switching back to the full view shows
-  again only what the integration hid.
+  their state, history and statistics, stay reachable under **Settings → Entities** and
+  can still be used by their entity ID.
+- **Automations:** actions that target a device, area or label skip hidden entities. Check
+  such automations before switching to the profile view.
+- The profile only reverts what it hid itself. Entities you hid yourself are never
+  touched, and an entity you show again stays visible as long as the profile decision for
+  it does not change.
+- The options dialog lists the entities the profile currently hides.
 - If the CT200 does not report its DHW type at startup, DHW entities keep their current
-  visibility instead of flipping.
+  visibility; the profile is applied as soon as the type is reported.
 - Operating modes (manual/automatic, boost, night or summer/winter switching) are not
   part of the profile: they can change at any time and never hide entities.
 
@@ -88,16 +93,3 @@ view until you switch.
   (tokens and identifiers are redacted).
 - **Read/write any PointT path:** actions `bosch.send_custom_get`,
   `bosch.send_custom_put_string` and `bosch.send_custom_put_float`.
-
-The standalone PointT tools used during development (token refresh, endpoint scan, bulk
-probe) are not part of this repository.
-
-## Development
-
-Run the tests from the repository root:
-
-```bash
-python3 -m venv venv
-./venv/bin/pip install homeassistant pytest pytest-asyncio
-./venv/bin/python -m pytest -q tests
-```

@@ -7,8 +7,8 @@ profile; they change at any time and must not hide entities.
 
 The profile view only hides entities in the entity registry
 (hidden_by=INTEGRATION). Hidden entities keep their state, history and
-statistics; entities the user hid themselves are never touched. The full view
-un-hides what the integration hid.
+statistics. The profile only reverts what it hid itself and respects later
+user changes (see apply_profile).
 """
 from __future__ import annotations
 
@@ -189,9 +189,29 @@ def build_rules(
     )
 
 
-def apply_profile(registry: er.EntityRegistry, config_entry_id: str, rules: ProfileRules | None) -> dict:
-    """Hide/un-hide this entry's entities; `rules=None` is the full view.
+# Per-entity bookkeeping in the entity registry (entity options), so the
+# profile only ever reverts what it hid itself and respects later user changes.
+PROFILE_OPTIONS_KEY = "bosch_profile"
+DECISION_HIDE = "hide"
+DECISION_SHOW = "show"
 
+
+def apply_profile(
+    registry: er.EntityRegistry, config_entry_id: str, rules: ProfileRules | None
+) -> dict:
+    """Apply the profile decisions to this entry's entities.
+
+    `rules=None` is the full view (every entity: show). Per entity the last
+    applied decision and whether the profile itself set `hidden_by` are
+    stored. Only a *changed* decision acts:
+
+    - hide: hide if currently visible (and remember that the profile did it);
+      an entity already hidden by someone else stays as is, not owned.
+    - show: un-hide only if the profile hid it and it is still hidden by the
+      integration.
+
+    An unchanged decision does nothing, so a user who un-hides a profile
+    entity keeps it visible; a first start in the full view is a no-op.
     Returns {"hidden": [...], "shown": [...]} entity IDs changed by this call.
     """
     changed = {"hidden": [], "shown": []}
@@ -202,31 +222,87 @@ def apply_profile(registry: er.EntityRegistry, config_entry_id: str, rules: Prof
             hide, reason = rules.decide(entry.unique_id)
         if hide is None:
             continue
-        if hide and entry.hidden_by is None:
-            registry.async_update_entity(
-                entry.entity_id, hidden_by=er.RegistryEntryHider.INTEGRATION
-            )
-            changed["hidden"].append(entry.entity_id)
-            _LOGGER.info("Profile view: hiding %s (%s)", entry.entity_id, reason)
-        elif not hide and entry.hidden_by is er.RegistryEntryHider.INTEGRATION:
-            registry.async_update_entity(entry.entity_id, hidden_by=None)
-            changed["shown"].append(entry.entity_id)
-            _LOGGER.info("Profile view: showing %s", entry.entity_id)
+        decision = DECISION_HIDE if hide else DECISION_SHOW
+        state = dict(entry.options.get(PROFILE_OPTIONS_KEY, {}))
+        previous = state.get("decision", DECISION_SHOW)
+        owned = bool(state.get("owned", False))
+        if decision == previous:
+            continue
+
+        if decision == DECISION_HIDE:
+            if entry.hidden_by is None:
+                registry.async_update_entity(
+                    entry.entity_id, hidden_by=er.RegistryEntryHider.INTEGRATION
+                )
+                owned = True
+                changed["hidden"].append(entry.entity_id)
+                _LOGGER.info("Profile view: hiding %s (%s)", entry.entity_id, reason)
+            else:
+                owned = False
+        else:
+            if owned and entry.hidden_by is er.RegistryEntryHider.INTEGRATION:
+                registry.async_update_entity(entry.entity_id, hidden_by=None)
+                changed["shown"].append(entry.entity_id)
+                _LOGGER.info("Profile view: showing %s", entry.entity_id)
+            owned = False
+
+        registry.async_update_entity_options(
+            entry.entity_id,
+            PROFILE_OPTIONS_KEY,
+            {"decision": decision, "owned": owned},
+        )
     return changed
 
 
-def rules_for_gateway(uuid: str, options: dict | None, gateway) -> ProfileRules | None:
-    """Rules for the gateway's zones/DHW circuits, or None in the full view."""
-    if profile_options(options)[OPT_VIEW] != VIEW_PROFILE:
-        return None
-    dhw_circuits = []
+def profile_hidden_entities(registry: er.EntityRegistry, config_entry_id: str) -> list[str]:
+    """Entity IDs currently hidden by the profile (for the options dialog)."""
+    return sorted(
+        entry.entity_id
+        for entry in er.async_entries_for_config_entry(registry, config_entry_id)
+        if entry.options.get(PROFILE_OPTIONS_KEY, {}).get("owned")
+        and entry.hidden_by is er.RegistryEntryHider.INTEGRATION
+    )
+
+
+def fresh_dhw_systems(gateway) -> dict[str, str | None]:
+    """Return {dhw_id: hotWaterSystem} with None where the value is not fresh."""
+    result: dict[str, str | None] = {}
     for dhw in gateway.dhw_circuits:
         source = dhw.source_path("hot_water_system")
         fresh = source is not None and gateway.is_path_fresh(source)
-        dhw_circuits.append((dhw.id, dhw.hot_water_system if fresh else None))
+        value = dhw.hot_water_system if fresh else None
+        result[dhw.id] = str(value) if value else None
+    return result
+
+
+def update_confirmed_dhw(confirmed: dict[str, str], gateway) -> bool:
+    """Merge fresh DHW classifications into `confirmed`; True if any changed.
+
+    A missing/stale value never removes a confirmed classification.
+    """
+    changed = False
+    for dhw_id, value in fresh_dhw_systems(gateway).items():
+        if value is not None and confirmed.get(dhw_id) != value:
+            confirmed[dhw_id] = value
+            changed = True
+    return changed
+
+
+def rules_for_gateway(
+    uuid: str, options: dict | None, gateway, confirmed_dhw: dict[str, str] | None = None
+) -> ProfileRules | None:
+    """Rules for the gateway's zones/DHW circuits, or None in the full view.
+
+    `confirmed_dhw` holds the last confirmed hotWaterSystem per DHW circuit;
+    without it only fresh values are used.
+    """
+    if profile_options(options)[OPT_VIEW] != VIEW_PROFILE:
+        return None
+    confirmed = dict(confirmed_dhw or {})
+    update_confirmed_dhw(confirmed, gateway)
     return build_rules(
         uuid,
         options,
         zone_ids=[zone.id for zone in gateway.zones],
-        dhw_circuits=dhw_circuits,
+        dhw_circuits=[(dhw.id, confirmed.get(dhw.id)) for dhw in gateway.dhw_circuits],
     )

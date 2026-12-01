@@ -24,6 +24,7 @@ from custom_components.bosch.profile import (
     REASON_NO_WINDOW_DETECTION,
     apply_profile,
     build_rules,
+    profile_hidden_entities,
     resolve_dhw_system,
     resolve_window_support,
     rules_for_gateway,
@@ -208,8 +209,12 @@ def _register(registry, domain, unique_id, entry_id="entry-1"):
     return registry.async_get_or_create(domain, DOMAIN, unique_id, config_entry=entry)
 
 
+def _hidden_by(registry, entity_id):
+    return registry.async_get(entity_id).hidden_by
+
+
 @pytest.mark.asyncio
-async def test_apply_profile_hides_and_restores(registry_hass):
+async def test_apply_profile_hides_and_restores_only_its_own(registry_hass):
     registry = er.async_get(registry_hass)
     temp_high = _register(registry, "number", f"{U}dhw1_temp_high")
     mode = _register(registry, "sensor", f"{U}dhw1_operation_mode")
@@ -221,20 +226,63 @@ async def test_apply_profile_hides_and_restores(registry_hass):
     changed = apply_profile(registry, "entry-1", rules)
 
     assert changed["hidden"] == [temp_high.entity_id]
-    assert registry.async_get(temp_high.entity_id).hidden_by is er.RegistryEntryHider.INTEGRATION
+    assert _hidden_by(registry, temp_high.entity_id) is er.RegistryEntryHider.INTEGRATION
     assert registry.async_get(temp_high.entity_id).disabled_by is None  # keeps recording
-    assert registry.async_get(mode.entity_id).hidden_by is None
-    assert registry.async_get(user_hidden.entity_id).hidden_by is er.RegistryEntryHider.USER
-    assert registry.async_get(other_entry.entity_id).hidden_by is None
+    assert _hidden_by(registry, mode.entity_id) is None
+    assert _hidden_by(registry, user_hidden.entity_id) is er.RegistryEntryHider.USER
+    assert _hidden_by(registry, other_entry.entity_id) is None
+    assert profile_hidden_entities(registry, "entry-1") == [temp_high.entity_id]
 
     # Idempotent.
     assert apply_profile(registry, "entry-1", rules) == {"hidden": [], "shown": []}
 
-    # Full view restores only what the integration hid.
+    # Full view restores only what the profile hid.
     changed = apply_profile(registry, "entry-1", None)
     assert changed["shown"] == [temp_high.entity_id]
-    assert registry.async_get(temp_high.entity_id).hidden_by is None
-    assert registry.async_get(user_hidden.entity_id).hidden_by is er.RegistryEntryHider.USER
+    assert _hidden_by(registry, temp_high.entity_id) is None
+    assert _hidden_by(registry, user_hidden.entity_id) is er.RegistryEntryHider.USER
+
+
+@pytest.mark.asyncio
+async def test_full_view_start_does_not_touch_foreign_integration_hidden(registry_hass):
+    """An entity hidden by the integration before the profile existed stays hidden."""
+    registry = er.async_get(registry_hass)
+    boiler = _register(registry, "sensor", f"{U}_hs1_actual_modulation")
+    registry.async_update_entity(boiler.entity_id, hidden_by=er.RegistryEntryHider.INTEGRATION)
+    temp_high = _register(registry, "number", f"{U}dhw1_temp_high")
+    registry.async_update_entity(temp_high.entity_id, hidden_by=er.RegistryEntryHider.INTEGRATION)
+
+    assert apply_profile(registry, "entry-1", None) == {"hidden": [], "shown": []}
+    # Profile view: both are not owned by the profile.
+    apply_profile(registry, "entry-1", _rules({}))
+    assert apply_profile(registry, "entry-1", None) == {"hidden": [], "shown": []}
+    assert _hidden_by(registry, boiler.entity_id) is er.RegistryEntryHider.INTEGRATION
+    assert _hidden_by(registry, temp_high.entity_id) is er.RegistryEntryHider.INTEGRATION
+
+
+@pytest.mark.asyncio
+async def test_user_unhide_survives_reapply(registry_hass):
+    """Un-hiding a profile entity sticks while the profile decision is unchanged."""
+    registry = er.async_get(registry_hass)
+    temp_high = _register(registry, "number", f"{U}dhw1_temp_high")
+    rules = _rules({})
+    apply_profile(registry, "entry-1", rules)
+    registry.async_update_entity(temp_high.entity_id, hidden_by=None)
+
+    assert apply_profile(registry, "entry-1", rules) == {"hidden": [], "shown": []}
+    assert _hidden_by(registry, temp_high.entity_id) is None
+
+
+@pytest.mark.asyncio
+async def test_user_rehidden_entity_not_unhidden_by_full_view(registry_hass):
+    registry = er.async_get(registry_hass)
+    temp_high = _register(registry, "number", f"{U}dhw1_temp_high")
+    apply_profile(registry, "entry-1", _rules({}))
+    registry.async_update_entity(temp_high.entity_id, hidden_by=er.RegistryEntryHider.USER)
+
+    apply_profile(registry, "entry-1", None)
+
+    assert _hidden_by(registry, temp_high.entity_id) is er.RegistryEntryHider.USER
 
 
 @pytest.mark.asyncio
@@ -245,7 +293,84 @@ async def test_apply_profile_undecided_keeps_state(registry_hass):
 
     apply_profile(registry, "entry-1", _rules({}, detected=None))
 
-    assert registry.async_get(temp_high.entity_id).hidden_by is er.RegistryEntryHider.INTEGRATION
+    assert _hidden_by(registry, temp_high.entity_id) is er.RegistryEntryHider.INTEGRATION
+
+
+@pytest.mark.asyncio
+async def test_switching_valves_to_unknown_reverts_profile_window_hides(registry_hass):
+    """'Unknown' valves is a deliberate choice: profile-owned window hides are undone."""
+    registry = er.async_get(registry_hass)
+    window = _register(registry, "switch", f"{U}_system_window_detection")
+    apply_profile(registry, "entry-1", _rules({"room_valves": "external"}))
+    assert _hidden_by(registry, window.entity_id) is er.RegistryEntryHider.INTEGRATION
+
+    apply_profile(registry, "entry-1", _rules({"room_valves": "unknown"}))
+
+    assert _hidden_by(registry, window.entity_id) is None
+
+
+# ---------------------------------------------------------------------------
+# Late DHW detection and option changes through the setup hooks
+# ---------------------------------------------------------------------------
+
+
+def _hook_env(registry_hass, gateway, options):
+    import custom_components.bosch as integration
+
+    entry = SimpleNamespace(
+        entry_id="entry-1",
+        data={"uuid": U},
+        options=options,
+        async_on_unload=MagicMock(),
+        add_update_listener=MagicMock(return_value="unsub-entry"),
+    )
+    coordinator = MagicMock()
+    coordinator.async_add_listener = MagicMock(return_value="unsub-coord")
+    registry_hass.data[DOMAIN] = {U: {GATEWAY: gateway}}
+    return integration, entry, coordinator
+
+
+@pytest.mark.asyncio
+async def test_late_dhw_detection_hides_once_without_reload(registry_hass):
+    """missing -> fresh instant -> missing: hidden exactly once on the poll."""
+    registry = er.async_get(registry_hass)
+    temp_high = _register(registry, "number", f"{U}dhw1_temp_high")
+    gateway = _gateway(detected=None, fresh=False)
+    integration, entry, coordinator = _hook_env(registry_hass, gateway, {"view": "profile"})
+
+    integration._async_setup_profile(registry_hass, entry, coordinator)
+    assert _hidden_by(registry, temp_high.entity_id) is None
+    listener = coordinator.async_add_listener.call_args.args[0]
+    entry.async_on_unload.assert_any_call("unsub-coord")
+
+    gateway.dhw_circuits[0].hot_water_system = "instant"
+    gateway.is_path_fresh = lambda path: True
+    listener()
+    assert _hidden_by(registry, temp_high.entity_id) is er.RegistryEntryHider.INTEGRATION
+
+    registry.async_update_entity(temp_high.entity_id, hidden_by=None)  # user un-hides
+    gateway.is_path_fresh = lambda path: False
+    listener()
+    gateway.is_path_fresh = lambda path: True
+    listener()  # same classification again: no re-apply
+    assert _hidden_by(registry, temp_high.entity_id) is None
+
+
+@pytest.mark.asyncio
+async def test_entry_listener_only_acts_on_option_changes(registry_hass):
+    registry = er.async_get(registry_hass)
+    temp_high = _register(registry, "number", f"{U}dhw1_temp_high")
+    integration, entry, coordinator = _hook_env(registry_hass, _gateway(), {"view": "full"})
+    integration._async_setup_profile(registry_hass, entry, coordinator)
+
+    # Token update: options unchanged -> nothing happens.
+    entry.data = {"uuid": U, "access_token": "new"}
+    await integration._async_entry_updated(registry_hass, entry)
+    assert _hidden_by(registry, temp_high.entity_id) is None
+
+    entry.options = {"view": "profile"}
+    await integration._async_entry_updated(registry_hass, entry)
+    assert _hidden_by(registry, temp_high.entity_id) is er.RegistryEntryHider.INTEGRATION
 
 
 # ---------------------------------------------------------------------------
@@ -253,17 +378,38 @@ async def test_apply_profile_undecided_keeps_state(registry_hass):
 # ---------------------------------------------------------------------------
 
 
-def _options_flow(options, hot_water_system="instant"):
+def _options_flow(options, hot_water_system="instant", fresh=True, confirmed=None):
     entry = SimpleNamespace(options=options, data={"uuid": U}, entry_id="entry-1")
 
     class _Flow(BoschOptionsFlow):
         # OptionsFlow.config_entry is resolved via the flow manager in HA.
         config_entry = entry
 
+        def _hidden_by_profile(self):
+            return "-"
+
     flow = _Flow()
-    gateway = SimpleNamespace(dhw_circuits=[SimpleNamespace(hot_water_system=hot_water_system)])
-    flow.hass = SimpleNamespace(data={DOMAIN: {U: {GATEWAY: gateway}}})
+    gateway = _gateway(detected=hot_water_system, fresh=fresh)
+    data = {GATEWAY: gateway}
+    if confirmed is not None:
+        data["profile_state"] = {"confirmed_dhw": confirmed}
+    flow.hass = SimpleNamespace(data={DOMAIN: {U: data}})
     return flow
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("fresh", "confirmed", "expected"),
+    [
+        (True, None, "instant"),
+        (False, None, "unknown"),
+        (False, {"dhw1": "instant"}, "unknown (last confirmed: instant)"),
+    ],
+)
+async def test_options_flow_detection_text(fresh, confirmed, expected):
+    flow = _options_flow({}, fresh=fresh, confirmed=confirmed)
+    result = await flow.async_step_init()
+    assert result["description_placeholders"]["detected_dhw"] == expected
 
 
 @pytest.mark.asyncio
@@ -272,7 +418,7 @@ async def test_options_flow_shows_defaults_and_detection():
     result = await flow.async_step_init()
 
     assert result["type"] == "form"
-    assert result["description_placeholders"] == {"detected_dhw": "instant"}
+    assert result["description_placeholders"] == {"detected_dhw": "instant", "hidden": "-"}
     defaults = {str(key): key.default() for key in result["data_schema"].schema}
     assert defaults == {
         "view": "full",

@@ -877,6 +877,7 @@ def _load_bosch_init_runtime_module():
             "homeassistant.helpers.device_registry",
             async_get=MagicMock(),
         ),
+        "homeassistant.helpers.entity_registry": MagicMock(),
         "homeassistant.helpers.aiohttp_client": _module_with_attrs(
             "homeassistant.helpers.aiohttp_client",
             async_get_clientsession=MagicMock(),
@@ -1184,7 +1185,7 @@ async def test_flow_falls_back_to_device_id_when_uuid_is_none():
 async def test_setup_entry_repairs_entry_without_uuid(bad_uuid):
     """Existing entries with an empty uuid are repaired instead of failing to load."""
     module = _load_bosch_init_runtime_module()
-    module._async_apply_profile = MagicMock()
+    module._async_setup_profile = MagicMock()
     entry = SimpleNamespace(
         entry_id="entry-1",
         options={},
@@ -1233,7 +1234,7 @@ async def test_setup_entry_repairs_entry_without_uuid(bad_uuid):
 async def test_setup_entry_keeps_existing_valid_uuid():
     """Entries with a real UUID are left untouched."""
     module = _load_bosch_init_runtime_module()
-    module._async_apply_profile = MagicMock()
+    module._async_setup_profile = MagicMock()
     entry = SimpleNamespace(
         entry_id="entry-1",
         options={},
@@ -1548,7 +1549,7 @@ async def test_select_gateway_returns_to_login_when_token_is_revoked():
 @pytest.mark.asyncio
 async def test_setup_entry_starts_energy_import_after_platforms():
     module = _load_bosch_init_runtime_module()
-    module._async_apply_profile = MagicMock()
+    module._async_setup_profile = MagicMock()
     entry = SimpleNamespace(
         entry_id="entry-1",
         options={},
@@ -1585,8 +1586,8 @@ async def test_setup_entry_starts_energy_import_after_platforms():
     assert order == ["platforms", "energy"]
     # System profile is applied after the platforms registered their entities,
     # and re-applied (no reload) when the options change.
-    module._async_apply_profile.assert_called_once_with(hass, entry)
-    entry.add_update_listener.assert_called_once_with(module._async_entry_updated)
+    module._async_setup_profile.assert_called_once()
+    assert module._async_setup_profile.call_args.args[:2] == (hass, entry)
     assert hass.data["bosch"]["uuid-real"]["energy"] == "importer"
     assert "binary_sensor" in module.PLATFORMS
 

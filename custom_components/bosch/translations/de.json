@@ -105,7 +105,7 @@
     "step": {
       "init": {
         "title": "Anlagenprofil",
-        "description": "Beschreibe die vorhandene Ausstattung. In der **Profilansicht** blendet die Integration Entitäten aus, die für diese Ausstattung nicht gelten (sie zeichnen weiter auf; an den CT200 wird nichts geschrieben). Die **vollständige Ansicht** zeigt alles.\n\nVom CT200 gemeldete Warmwasser-Bauart: **{detected_dhw}**.",
+        "description": "Beschreibe die vorhandene Ausstattung. In der **Profilansicht** blendet die Integration Entitäten aus, die für diese Ausstattung nicht gelten. Ausgeblendete Entitäten behalten Zustand und Verlauf und bleiben über ihre Entity-ID nutzbar; Aktionen, die ein Gerät, einen Bereich oder ein Label als Ziel haben, überspringen sie aber. An den CT200 wird nichts geschrieben.\n\nVom CT200 gemeldete Warmwasser-Bauart: **{detected_dhw}**\n\nDerzeit vom Profil ausgeblendet:\n{hidden}",
         "data": {
           "view": "Ansicht",
           "dhw_system": "Warmwasserbereitung",
@@ -113,9 +113,9 @@
           "window_detection": "Bosch-Fenstererkennung"
         },
         "data_description": {
-          "view": "Die Profilansicht blendet nicht zutreffende Entitäten aus, die vollständige Ansicht zeigt alle.",
+          "view": "Die Profilansicht blendet nicht zutreffende Entitäten aus. „Vollständig“ macht nur die vom Profil ausgeblendeten wieder sichtbar.",
           "dhw_system": "Automatisch nutzt die vom CT200 gemeldete Bauart (Durchlauf = Kombigerät). Ein Heizungs-Pufferspeicher zählt nicht als Warmwasserspeicher.",
-          "room_valves": "Extern: Die Raumventile regelt ein anderes System (z. B. Homematic IP), der CT200 führt nur den Kessel.",
+          "room_valves": "Extern: Ein anderer Regler (z. B. Homematic IP) steuert die Raumventile.",
           "window_detection": "Funktioniert nur mit Bosch-Thermostatventilen. Ein Fensterkontakt eines anderen Systems zählt nicht."
         }
       }

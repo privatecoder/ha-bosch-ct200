@@ -12,6 +12,7 @@ import voluptuous as vol
 from homeassistant import config_entries
 from homeassistant.core import callback
 from homeassistant.exceptions import ConfigEntryAuthFailed
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import selector
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
@@ -26,6 +27,8 @@ from .profile import (
     ROOM_VALVES_OPTIONS,
     VIEW_OPTIONS,
     WINDOW_DETECTION_OPTIONS,
+    fresh_dhw_systems,
+    profile_hidden_entities,
     profile_options,
 )
 from .exceptions import PointTTransientError
@@ -472,21 +475,39 @@ class BoschOptionsFlow(config_entries.OptionsFlow):
         return self.async_show_form(
             step_id="init",
             data_schema=schema,
-            description_placeholders={"detected_dhw": detected or "-"},
+            description_placeholders={
+                "detected_dhw": detected or "-",
+                "hidden": self._hidden_by_profile(),
+            },
         )
 
-    def _detected_dhw_system(self) -> str | None:
-        """Return the hotWaterSystem value(s) the CT200 currently reports."""
+    def _runtime_data(self) -> dict:
         data = self.hass.data.get(DOMAIN, {}).get(self.config_entry.data.get(UUID), {})
-        gateway = data.get(GATEWAY) if isinstance(data, dict) else None
+        return data if isinstance(data, dict) else {}
+
+    def _detected_dhw_system(self) -> str | None:
+        """Describe the DHW type: fresh value, else 'unknown' (+ last confirmed)."""
+        data = self._runtime_data()
+        gateway = data.get(GATEWAY)
         if gateway is None:
             return None
-        values = [
-            str(dhw.hot_water_system)
-            for dhw in getattr(gateway, "dhw_circuits", [])
-            if getattr(dhw, "hot_water_system", None)
-        ]
-        return ", ".join(values) or None
+        confirmed = data.get("profile_state", {}).get("confirmed_dhw", {})
+        parts = []
+        for dhw_id, value in fresh_dhw_systems(gateway).items():
+            if value is not None:
+                parts.append(value)
+            elif confirmed.get(dhw_id):
+                parts.append(f"unknown (last confirmed: {confirmed[dhw_id]})")
+            else:
+                parts.append("unknown")
+        return ", ".join(parts) or None
+
+    def _hidden_by_profile(self) -> str:
+        """Entities the profile currently hides, as a Markdown list."""
+        entity_ids = profile_hidden_entities(
+            er.async_get(self.hass), self.config_entry.entry_id
+        )
+        return "\n".join(f"- `{entity_id}`" for entity_id in entity_ids) or "-"
 
 
 config_entries.HANDLERS.register(DOMAIN)(BoschFlowHandler)

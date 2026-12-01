@@ -109,3 +109,7 @@ venv.bak/
 .vscode
 .vscode/
 .vscode/*
+
+# Local tooling / OS
+.claude/
+.DS_Store
