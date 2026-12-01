@@ -5,11 +5,13 @@ import logging
 
 from homeassistant.components.climate import ClimateEntity
 from homeassistant.components.climate.const import (
+    ATTR_HVAC_MODE,
     HVACAction,
     ClimateEntityFeature,
     HVACMode,
 )
 from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity import DeviceInfo
 
 from .bosch_entity import BoschCoordinatorEntity, resolve_source_path
@@ -192,8 +194,17 @@ class RestBoschThermostat(BoschCoordinatorEntity, ClimateEntity):
         ServiceValidationError); the confirmed setpoint stays unchanged.
         """
         temperature = kwargs.get(ATTR_TEMPERATURE)
-        _LOGGER.debug("Setting target temperature %s.", temperature)
-        await self._bosch_object.set_temperature(temperature)
+        hvac_mode = kwargs.get(ATTR_HVAC_MODE)
+        _LOGGER.debug("Setting target temperature %s (mode %s).", temperature, hvac_mode)
+        if hvac_mode is None:
+            await self._bosch_object.set_temperature(temperature)
+        else:
+            try:
+                await self._bosch_object.set_temperature(temperature, hvac_mode=hvac_mode)
+            except HomeAssistantError:
+                # The mode may already have been changed: read the state back.
+                await self.coordinator.async_request_refresh()
+                raise
         await self.coordinator.async_request_refresh()
 
     async def async_set_preset_mode(self, preset_mode):

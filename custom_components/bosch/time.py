@@ -41,6 +41,47 @@ def time_to_minutes(value: dt_time) -> int:
     return value.hour * 60 + value.minute
 
 
+def _migrate_number_entity(registry, config_entry, unique_id: str) -> None:
+    """Replace the pre-v0.3.2 number entity with a time entity registry entry.
+
+    The user's settings of the old entry (enabled/visible state, name, icon,
+    area, labels, aliases, categories) are carried over, and its object ID is
+    suggested for the new entity (HA appends a suffix if it is taken). An
+    existing time entry is kept as is. The old entry is removed only after the
+    new one exists.
+    """
+    old_entity_id = registry.async_get_entity_id(NUMBER, DOMAIN, unique_id)
+    if old_entity_id is None:
+        return
+    old = registry.async_get(old_entity_id)
+    if registry.async_get_entity_id(TIME, DOMAIN, unique_id) is None and old is not None:
+        new = registry.async_get_or_create(
+            TIME,
+            DOMAIN,
+            unique_id,
+            config_entry=config_entry,
+            suggested_object_id=old_entity_id.split(".", 1)[1],
+            disabled_by=old.disabled_by,
+            hidden_by=old.hidden_by,
+        )
+        registry.async_update_entity(
+            new.entity_id,
+            name=old.name,
+            icon=old.icon,
+            area_id=old.area_id,
+            labels=set(old.labels),
+            aliases=set(old.aliases),
+            categories=dict(old.categories),
+        )
+        _LOGGER.warning(
+            "%s is now the time entity %s (set it with time.set_value); update "
+            "automations and dashboards that used the old entity",
+            old_entity_id,
+            new.entity_id,
+        )
+    registry.async_remove(old_entity_id)
+
+
 async def async_setup_entry(hass, config_entry, async_add_entities):
     """Set up Bosch REST time entities from a config entry."""
     uuid = config_entry.data[UUID]
@@ -54,12 +95,7 @@ async def async_setup_entry(hass, config_entry, async_add_entities):
         entity = RestDhwThermalDisinfectTime(
             coordinator=coordinator, hass=hass, uuid=uuid, dhw=dhw, gateway=gateway
         )
-        # Up to v0.3.1 this value was a number entity (minutes). Drop that
-        # registry entry; the time entity replaces it.
-        old_entity_id = registry.async_get_entity_id(NUMBER, DOMAIN, entity.unique_id)
-        if old_entity_id is not None:
-            _LOGGER.info("Removing replaced number entity %s", old_entity_id)
-            registry.async_remove(old_entity_id)
+        _migrate_number_entity(registry, config_entry, entity.unique_id)
         entities.append(entity)
 
     data[TIME] = entities

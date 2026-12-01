@@ -3,10 +3,18 @@ from __future__ import annotations
 
 from datetime import time as dt_time
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+import pytest_asyncio
+from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
+from homeassistant.helpers import area_registry as ar
+from homeassistant.helpers import category_registry as cr
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import floor_registry as fr
+from homeassistant.helpers import label_registry as lr
 
 from custom_components.bosch import number as number_platform
 from custom_components.bosch import time as time_platform
@@ -140,27 +148,129 @@ async def test_disinfect_time_reads_and_writes_minutes_after_midnight():
     coordinator.async_request_refresh.assert_awaited_once()
 
 
+UID = "uuid-1dhw1_thermal_disinfect_time"
+
+
+@pytest_asyncio.fixture
+async def registry_hass(tmp_path):
+    """A real HomeAssistant core with in-memory registries (no integration setup)."""
+    hass = HomeAssistant(str(tmp_path))
+    for module in (fr, ar, lr, cr, dr, er):
+        await module.async_load(hass)
+    yield hass
+    await hass.async_stop(force=True)
+
+
+def _old_number(registry, object_id="thermal_disinfect_time", **settings):
+    entry = registry.async_get_or_create(
+        NUMBER, DOMAIN, UID, suggested_object_id=object_id
+    )
+    if settings:
+        entry = registry.async_update_entity(entry.entity_id, **settings)
+    return entry
+
+
 @pytest.mark.asyncio
-@pytest.mark.parametrize("old_exists", [True, False])
-async def test_time_setup_removes_replaced_number_entity(old_exists):
-    """The former number entity (same unique ID) is removed from the registry."""
+async def test_migration_keeps_user_settings(registry_hass):
+    registry = er.async_get(registry_hass)
+    area = ar.async_get(registry_hass).async_create("Keller")
+    old = _old_number(
+        registry,
+        object_id="legionellen_start",
+        name="Legionellen-Start",
+        icon="mdi:bacteria",
+        area_id=area.id,
+        aliases={"Desinfektion"},
+        disabled_by=er.RegistryEntryDisabler.USER,
+        hidden_by=er.RegistryEntryHider.USER,
+    )
+
+    time_platform._migrate_number_entity(registry, None, UID)
+
+    assert registry.async_get(old.entity_id) is None
+    new = registry.async_get("time.legionellen_start")
+    assert new is not None and new.unique_id == UID
+    assert new.name == "Legionellen-Start"
+    assert new.icon == "mdi:bacteria"
+    assert new.area_id == area.id
+    assert new.aliases == {"Desinfektion"}
+    assert new.disabled_by is er.RegistryEntryDisabler.USER
+    assert new.hidden_by is er.RegistryEntryHider.USER
+
+
+@pytest.mark.asyncio
+async def test_migration_with_taken_entity_id_gets_suffix(registry_hass):
+    registry = er.async_get(registry_hass)
+    other = registry.async_get_or_create(
+        TIME, "other", "x", suggested_object_id="thermal_disinfect_time"
+    )
+    _old_number(registry)
+
+    time_platform._migrate_number_entity(registry, None, UID)
+
+    assert registry.async_get(other.entity_id).platform == "other"
+    assert registry.async_get_entity_id(TIME, DOMAIN, UID) == "time.thermal_disinfect_time_2"
+    assert registry.async_get_entity_id(NUMBER, DOMAIN, UID) is None
+
+
+@pytest.mark.asyncio
+async def test_migration_keeps_existing_time_entry(registry_hass):
+    registry = er.async_get(registry_hass)
+    existing = registry.async_get_or_create(TIME, DOMAIN, UID)
+    registry.async_update_entity(existing.entity_id, name="Mein Name")
+    _old_number(registry, name="Alter Name")
+
+    time_platform._migrate_number_entity(registry, None, UID)
+
+    assert registry.async_get(existing.entity_id).name == "Mein Name"
+    assert registry.async_get_entity_id(NUMBER, DOMAIN, UID) is None
+
+
+@pytest.mark.asyncio
+async def test_time_setup_migrates_once(registry_hass):
+    """Full platform setup twice (reload): one time entity, no number left."""
     wrapper, _, _, _ = _make_wrapper()
-    hass, entry, _ = _setup_hass(wrapper)
-    registry = MagicMock()
-    registry.async_get_entity_id.return_value = (
-        "number.thermal_disinfect_time" if old_exists else None
-    )
-    added = []
+    _, entry, _ = _setup_hass(wrapper)
+    hass_data_source, _, _ = _setup_hass(wrapper)
+    registry_hass.data[DOMAIN] = hass_data_source.data[DOMAIN]
+    entry.entry_id = "entry-1"
+    registry_hass.config_entries = MagicMock()  # the entry exists
+    registry = er.async_get(registry_hass)
+    _old_number(registry)
 
-    with patch.object(time_platform.er, "async_get", return_value=registry):
-        await time_platform.async_setup_entry(hass, entry, added.extend)
+    for _ in range(2):
+        added = []
+        await time_platform.async_setup_entry(registry_hass, entry, added.extend)
+        assert len(added) == 1
 
-    registry.async_get_entity_id.assert_called_once_with(
-        NUMBER, DOMAIN, "uuid-1dhw1_thermal_disinfect_time"
-    )
-    if old_exists:
-        registry.async_remove.assert_called_once_with("number.thermal_disinfect_time")
+    entries = [e for e in registry.entities.values() if e.unique_id == UID]
+    assert [(e.domain, e.entity_id) for e in entries] == [(TIME, "time.thermal_disinfect_time")]
+    assert entries[0].config_entry_id == "entry-1"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("number_type", "value", "valid"),
+    [
+        ("extra_dhw_duration", 15.0, True),
+        ("extra_dhw_duration", 2880.0, True),
+        ("extra_dhw_duration", 45.0, True),
+        ("extra_dhw_duration", 16.0, False),
+        ("temp_high", 10.0, True),
+        ("temp_high", 80.0, True),
+        ("temp_high", 55.5, False),
+    ],
+)
+async def test_dhw_number_step_grid(number_type, value, valid):
+    """Values off the CT200 step grid are refused before the PUT."""
+    wrapper, client, _, _ = _make_wrapper()
+    numbers, _ = await _dhw_numbers(wrapper)
+
+    if valid:
+        await numbers[number_type].async_set_native_value(value)
+        client.set_resource.assert_awaited_once()
+        assert client.set_resource.await_args.args[1] == value
     else:
-        registry.async_remove.assert_not_called()
-    assert len(added) == 1
-    assert hass.data[DOMAIN]["uuid-1"][TIME] == added
+        with pytest.raises(ServiceValidationError):
+            await numbers[number_type].async_set_native_value(value)
+        client.set_resource.assert_not_awaited()

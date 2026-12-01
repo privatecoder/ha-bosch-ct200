@@ -711,6 +711,37 @@ class RestGatewayWrapper:
         except Exception as err:  # pylint: disable=broad-except
             _LOGGER.error("Could not start reauth for %s: %s", self.device_id, err)
 
+    async def read_resource_live(self, path: str) -> dict[str, Any] | None:
+        """Read one resource directly from the Bosch cloud, bypassing the cache.
+
+        Used where a decision must rest on the current device state (e.g. the
+        zone mode that selects a setpoint write path). The cache and the
+        path's freshness are not touched.
+
+        Raises:
+            HomeAssistantError: if the read failed (same mapping as writes).
+        """
+        try:
+            return await self.client.get_resource(path)
+        except ConfigEntryAuthFailed as err:
+            self._start_reauth()
+            raise HomeAssistantError(
+                f"Reading {path} failed: Bosch rejected the stored credentials; "
+                "re-authentication is required"
+            ) from err
+        except PointTTransientError as err:
+            raise HomeAssistantError(
+                f"Reading {path} failed: Bosch cloud temporarily unavailable ({err})"
+            ) from err
+        except asyncio.TimeoutError as err:
+            raise HomeAssistantError(f"Reading {path} failed: request timed out") from err
+        except aiohttp.ClientResponseError as err:
+            raise HomeAssistantError(
+                f"Reading {path} failed: HTTP {err.status} {err.message}".rstrip()
+            ) from err
+        except aiohttp.ClientError as err:
+            raise HomeAssistantError(f"Reading {path} failed: network error ({err})") from err
+
     async def set_resource_value(self, path: str, value: Any) -> bool:
         """Write a value and optimistically update the local cache.
 
