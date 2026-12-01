@@ -31,6 +31,19 @@ def _validate_range(entity: NumberEntity, value: float) -> None:
         )
 
 
+def _validate_step(entity: NumberEntity, value: float) -> None:
+    """Reject values off the entity's step grid (min + n * step) before writing."""
+    step = entity.native_step
+    if not step:
+        return
+    steps = (value - entity.native_min_value) / step
+    if abs(steps - round(steps)) > 1e-6:
+        raise ServiceValidationError(
+            f"{value} is not a valid value for {entity.name}: it must be "
+            f"{entity.native_min_value} plus a multiple of {step}"
+        )
+
+
 async def async_setup_entry(hass, config_entry, async_add_entities):
     """Set up Bosch REST number entities from a config entry."""
     uuid = config_entry.data[UUID]
@@ -552,6 +565,7 @@ class RestDhwNumber(BoschCoordinatorEntity, BoschEntity, NumberEntity):
         if not path_template:
             raise HomeAssistantError(f"Unknown number type: {self._number_type}")
         _validate_range(self, value)
+        _validate_step(self, value)
         path = path_template.format(dhw_id=self._dhw.dhw_id)
 
         await self._gateway.set_resource_value(path, value)
