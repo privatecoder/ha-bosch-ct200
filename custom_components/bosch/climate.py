@@ -10,7 +10,7 @@ from homeassistant.components.climate.const import (
     ClimateEntityFeature,
     HVACMode,
 )
-from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
+from homeassistant.const import ATTR_TEMPERATURE, PRECISION_TENTHS, UnitOfTemperature
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity import DeviceInfo
 
@@ -121,6 +121,24 @@ class RestBoschThermostat(BoschCoordinatorEntity, ClimateEntity):
             if callable(is_path_fresh) and not is_path_fresh(self._target_source_path):
                 return None
         return self._target_temperature
+
+    @property
+    def precision(self) -> float:
+        """Tenths: every 0.5 °C device step is exact in °C and °F (0.9 °F)."""
+        return PRECISION_TENTHS
+
+    @property
+    def target_temperature_step(self) -> float:
+        """Device step (0.5 °C) in the unit HA shows to the user."""
+        step = getattr(self._bosch_object, "SETPOINT_STEP", 0.5)
+        hass = getattr(self, "hass", None)
+        try:
+            unit = hass.config.units.temperature_unit
+        except AttributeError:
+            unit = UnitOfTemperature.CELSIUS
+        if unit == UnitOfTemperature.FAHRENHEIT:
+            return round(step * 1.8, 2)
+        return step
 
     @property
     def min_temp(self):
