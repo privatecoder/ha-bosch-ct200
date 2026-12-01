@@ -4,18 +4,9 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
-import pytest_asyncio
-from homeassistant.core import HomeAssistant
-from homeassistant.helpers import area_registry as ar
-from homeassistant.helpers import category_registry as cr
-from homeassistant.helpers import device_registry as dr
-from homeassistant.helpers import entity_registry as er
-from homeassistant.helpers import floor_registry as fr
-from homeassistant.helpers import label_registry as lr
 
 from custom_components.bosch.climate import RestBoschThermostat
 from custom_components.bosch.const import DOMAIN
-from custom_components.bosch.devices import async_migrate_devices
 from custom_components.bosch.number import RestHeatingCircuitNumber, RestSystemNumber
 from custom_components.bosch.rest_dhw_circuit import RestDhwCircuit
 from custom_components.bosch.rest_heating_circuit import RestHeatingCircuit
@@ -56,7 +47,7 @@ def test_system_entities_belong_to_root_device_without_self_reference():
 
     for entity in (number, switch):
         info = entity.device_info
-        assert info["identifiers"] == {(DOMAIN, U)}
+        assert info["identifiers"] == {(DOMAIN, f"{U}_ct200")}
         assert info["translation_key"] == "ct200"
         assert "via_device" not in info
         assert "name" not in info
@@ -87,7 +78,7 @@ def test_zone_hc_dhw_devices_use_pairs_and_translations():
     assert zone_sensor.device_info["identifiers"] == {(DOMAIN, f"{U}_zn1")}
     assert zone_sensor.device_info["translation_key"] == "zone"
     assert zone_sensor.device_info["translation_placeholders"] == {"name": "Living Room"}
-    assert zone_sensor.device_info["via_device"] == (DOMAIN, U)
+    assert zone_sensor.device_info["via_device"] == (DOMAIN, f"{U}_ct200")
     assert dhw_sensor.device_info["identifiers"] == {(DOMAIN, f"{U}_dhw1")}
     assert dhw_sensor.device_info["translation_placeholders"] == {"number": "1"}
     assert hc_number.device_info["identifiers"] == {(DOMAIN, f"{U}_hc1")}
@@ -110,85 +101,34 @@ def test_climate_is_named_after_its_zone_device():
 
 
 # ---------------------------------------------------------------------------
-# Registry migration
+# Removing devices that are no longer provided
 # ---------------------------------------------------------------------------
 
 
-@pytest_asyncio.fixture
-async def registries(tmp_path):
-    hass = HomeAssistant(str(tmp_path))
-    for module in (fr, ar, lr, cr, dr, er):
-        await module.async_load(hass)
-    hass.config_entries = MagicMock()
-    yield hass
-    await hass.async_stop(force=True)
-
-
-def _entry():
-    entry = MagicMock()
-    entry.entry_id = "entry-1"
-    return entry
-
-
 @pytest.mark.asyncio
-async def test_migration_converts_legacy_identifiers_and_keeps_device(registries):
-    registry = dr.async_get(registries)
-    area = ar.async_get(registries).async_create("Laundry")
-    entry = _entry()
-    root = registry.async_get_or_create(
-        config_entry_id="entry-1", identifiers={(DOMAIN, U)}, name="Thermostat"
-    )
-    # Legacy: root referenced itself.
-    registry.async_update_device(root.id, via_device_id=root.id)
-    zone = registry.async_get_or_create(
-        config_entry_id="entry-1",
-        identifiers={(DOMAIN, "zn1", U)},
-        name="Heating Zone: Living Room",
-        via_device=(DOMAIN, U),
-    )
-    registry.async_update_device(zone.id, area_id=area.id, name_by_user="Waschküche")
-    hc = registry.async_get_or_create(
-        config_entry_id="entry-1", identifiers={(DOMAIN, "hc1", U)}, name="Heating Circuit (hc1)"
-    )
-    other = registry.async_get_or_create(
-        config_entry_id="other-entry", identifiers={(DOMAIN, "zn1", "another-uuid")}, name="x"
-    )
+async def test_only_stale_devices_can_be_removed():
+    import custom_components.bosch as integration
 
-    assert async_migrate_devices(registry, entry.entry_id, U) == 3
-
-    assert registry.async_get(root.id).via_device_id is None
-    migrated = registry.async_get(zone.id)
-    assert migrated.identifiers == {(DOMAIN, f"{U}_zn1")}
-    assert migrated.area_id == area.id
-    assert migrated.name_by_user == "Waschküche"
-    assert registry.async_get(hc.id).identifiers == {(DOMAIN, f"{U}_hc1")}
-    assert registry.async_get(other.id).identifiers == {(DOMAIN, "zn1", "another-uuid")}
-
-    # Entities providing the new device info attach to the same device.
-    again = registry.async_get_or_create(
-        config_entry_id="entry-1",
-        identifiers={(DOMAIN, f"{U}_zn1")},
-        translation_key="zone",
-        translation_placeholders={"name": "Living Room"},
-        via_device=(DOMAIN, U),
+    gateway = SimpleNamespace(
+        zones=[SimpleNamespace(id="zn1")],
+        rest_heating_circuits=[SimpleNamespace(id="hc1")],
+        dhw_circuits=[SimpleNamespace(id="dhw1")],
+        heat_sources=[SimpleNamespace(id="hs1")],
     )
-    assert again.id == zone.id
-    assert len(dr.async_entries_for_config_entry(registry, "entry-1")) == 3
+    hass = SimpleNamespace(data={DOMAIN: {U: {"gateway": gateway}}})
+    entry = SimpleNamespace(data={"uuid": U})
 
-    # Idempotent (reload).
-    assert async_migrate_devices(registry, entry.entry_id, U) == 0
+    def device(*identifiers):
+        return SimpleNamespace(identifiers=set(identifiers))
 
-
-@pytest.mark.asyncio
-async def test_migration_skips_identifier_clash(registries):
-    registry = dr.async_get(registries)
-    legacy = registry.async_get_or_create(
-        config_entry_id="entry-1", identifiers={(DOMAIN, "zn1", U)}, name="old"
+    for current in [(DOMAIN, f"{U}_ct200"), (DOMAIN, f"{U}_zn1"), (DOMAIN, f"{U}_hs1")]:
+        assert not await integration.async_remove_config_entry_device(hass, entry, device(current))
+    # Devices of older versions.
+    assert await integration.async_remove_config_entry_device(hass, entry, device((DOMAIN, U)))
+    assert await integration.async_remove_config_entry_device(
+        hass, entry, device((DOMAIN, "zn1", U))
     )
-    new = registry.async_get_or_create(
-        config_entry_id="entry-1", identifiers={(DOMAIN, f"{U}_zn1")}, name="new"
+    # Not loaded: refuse.
+    assert not await integration.async_remove_config_entry_device(
+        SimpleNamespace(data={}), entry, device((DOMAIN, U))
     )
-
-    assert async_migrate_devices(registry, "entry-1", U) == 0
-    assert registry.async_get(legacy.id).identifiers == {(DOMAIN, "zn1", U)}
-    assert registry.async_get(new.id).identifiers == {(DOMAIN, f"{U}_zn1")}

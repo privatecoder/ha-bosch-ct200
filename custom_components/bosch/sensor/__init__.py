@@ -5,6 +5,7 @@ from .heat_source_sensor import HEAT_SOURCE_SENSORS, BoschHeatSourceSensor
 from .heating_circuit_sensor import RestHeatingCircuitSensor
 from .system_sensor import RestSystemSensor
 from .zone_sensor import RestZoneSensor
+from ..scope import in_scope
 
 ZONE_SENSOR_TYPES = [
     ("valve_position", "Valve Position", "mdi:valve"),
@@ -137,5 +138,6 @@ async def async_setup_entry(hass, config_entry, async_add_entities):
         )
 
     data[SENSOR] = sensors
+    sensors = in_scope(config_entry, gateway, sensors)
     async_add_entities(sensors)
     return True

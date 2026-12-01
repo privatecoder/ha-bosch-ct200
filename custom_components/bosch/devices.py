@@ -2,28 +2,22 @@
 
 Devices (names are translated, see the "device" section of strings.json):
 
-- CT200 control unit (root): identifier (DOMAIN, uuid)
+- CT200 control unit (root): identifier (DOMAIN, "<uuid>_ct200")
 - Zone <name>:               identifier (DOMAIN, "<uuid>_<zone_id>")
 - Heating circuit <n>:       identifier (DOMAIN, "<uuid>_<hc_id>")
 - Hot water <n>:             identifier (DOMAIN, "<uuid>_<dhw_id>")
 - Heat source:               identifier (DOMAIN, "<uuid>_hs1")
 
-Up to v0.4.0 zone/heating-circuit/DHW devices used the legacy three-part
-identifier (DOMAIN, <object_id>, uuid) and the root device referenced itself
-as `via_device`; `async_migrate_devices` converts existing registry entries in
-place (device ID, area and user name are kept).
+Devices that are no longer provided (e.g. from older versions) can be removed
+in the UI (see async_remove_config_entry_device in __init__.py).
 """
 from __future__ import annotations
 
-import logging
 import re
 
-from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.device_registry import DeviceInfo
 
 from .const import DOMAIN
-
-_LOGGER = logging.getLogger(__name__)
 
 KIND_ROOT = "ct200"
 KIND_ZONE = "zone"
@@ -34,7 +28,7 @@ KIND_HEAT_SOURCE = "heat_source"
 
 def root_identifier(uuid: str) -> tuple[str, str]:
     """Identifier of the CT200 root device."""
-    return (DOMAIN, uuid)
+    return (DOMAIN, f"{uuid}_ct200")
 
 
 def child_identifier(uuid: str, object_id: str) -> tuple[str, str]:
@@ -105,42 +99,14 @@ def device_info_for(uuid: str, gateway, bosch_object) -> DeviceInfo:
     return root_device_info(uuid, gateway)
 
 
-def async_migrate_devices(registry: dr.DeviceRegistry, config_entry_id: str, uuid: str) -> int:
-    """Convert legacy identifiers and drop the root's self reference.
-
-    Returns the number of updated devices. A device whose new identifier is
-    already taken by another device is left unchanged (logged).
-    """
-    updated = 0
-    root = registry.async_get_device(identifiers={root_identifier(uuid)})
-    if root is not None and root.via_device_id == root.id:
-        registry.async_update_device(root.id, via_device_id=None)
-        updated += 1
-
-    for device in dr.async_entries_for_config_entry(registry, config_entry_id):
-        new_identifiers = set()
-        changed = False
-        for identifier in device.identifiers:
-            if len(identifier) == 3 and identifier[0] == DOMAIN and identifier[2] == uuid:
-                new_identifiers.add(child_identifier(uuid, identifier[1]))
-                changed = True
-            else:
-                new_identifiers.add(identifier)
-        if not changed:
-            continue
-        clash = [
-            other
-            for identifier in new_identifiers
-            if (other := registry.async_get_device(identifiers={identifier})) is not None
-            and other.id != device.id
-        ]
-        if clash:
-            _LOGGER.warning(
-                "Not migrating device %s: identifier already used by %s",
-                device.id,
-                clash[0].id,
-            )
-            continue
-        registry.async_update_device(device.id, new_identifiers=new_identifiers)
-        updated += 1
-    return updated
+def provided_identifiers(uuid: str, gateway) -> set[tuple[str, str]]:
+    """All device identifiers the integration currently provides."""
+    identifiers = {root_identifier(uuid)}
+    for obj in [
+        *gateway.zones,
+        *gateway.rest_heating_circuits,
+        *gateway.dhw_circuits,
+        *getattr(gateway, "heat_sources", []),
+    ]:
+        identifiers.add(child_identifier(uuid, obj.id))
+    return identifiers

@@ -409,7 +409,7 @@ async def test_sensor_platform_adds_heat_source_sensors_with_metadata():
         assert sensor.entity_category == category, key
         info = sensor.device_info
         assert info["identifiers"] == {(DOMAIN, f"{UUID}_hs1")}
-        assert info["via_device"] == (DOMAIN, UUID)
+        assert info["via_device"] == (DOMAIN, f"{UUID}_ct200")
 
     assert sensors["burner_modulation"].icon == "mdi:fire"
     assert sensors["burner_starts"].icon == "mdi:counter"

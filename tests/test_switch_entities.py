@@ -1,7 +1,9 @@
 """Tests for Bosch CT200 switch entities."""
 
 from types import SimpleNamespace
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
+
+import pytest
 
 from custom_components.bosch.switch import RestSystemSwitch, RestZoneSwitch
 
@@ -103,3 +105,42 @@ def test_system_switch_updates_from_coordinator_data():
 
     assert switch.is_on is False
     switch.async_write_ha_state.assert_called_once()
+
+
+def _system_switch(switch_type, cache):
+    gateway = _make_gateway()
+    gateway.system_cache = cache
+    gateway.set_resource_value = AsyncMock(return_value=True)
+    coordinator = MagicMock()
+    coordinator.async_request_refresh = AsyncMock()
+    switch = RestSystemSwitch(
+        coordinator=coordinator, hass=MagicMock(), uuid="gateway-uuid", gateway=gateway,
+        switch_type=switch_type, name_suffix=switch_type, icon="mdi:x",
+    )
+    return switch, gateway
+
+
+def test_window_detection_switch_reads_on_off():
+    path = "/system/openWindowDetection/enabled"
+    switch, _ = _system_switch("window_detection", {path: {"value": "on"}})
+    assert switch.is_on is True
+    switch, _ = _system_switch("window_detection", {path: {"value": "off"}})
+    assert switch.is_on is False
+
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("switch_type", "path", "on", "off"),
+    [
+        ("window_detection", "/system/openWindowDetection/enabled", "on", "off"),
+        ("child_lock", "/devices/device1/thermostat/childLock/enabled", "true", "false"),
+    ],
+)
+async def test_system_switch_writes_device_tokens(switch_type, path, on, off):
+    switch, gateway = _system_switch(switch_type, {})
+    switch.async_write_ha_state = MagicMock()
+    await switch.async_turn_on()
+    await switch.async_turn_off()
+    assert [c.args for c in gateway.set_resource_value.await_args_list] == [(path, on), (path, off)]
+    assert switch.is_on is False

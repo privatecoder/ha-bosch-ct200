@@ -18,6 +18,7 @@ from .const import (
     NUMBER,
     UUID,
 )
+from .scope import in_scope
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -213,6 +214,7 @@ async def async_setup_entry(hass, config_entry, async_add_entities):
     )
 
     data[NUMBER] = data_number
+    data[NUMBER] = in_scope(config_entry, gateway, data[NUMBER])
     async_add_entities(data[NUMBER])
     return True
 

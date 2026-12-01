@@ -31,39 +31,40 @@ Install as a custom component in Home Assistant, for example via HACS or by copy
 3. Paste the redirect URL or extracted authorization code into the config flow.
 4. The integration will exchange the code and discover your CT200 gateway(s). If your account has multiple CT200 devices, you'll be asked to select one.
 
-### System profile (options)
+### Entities (options)
 
-Open the integration and choose **Configure** to describe the installed equipment.
-Saving the options only changes which entities are visible; nothing is written to the
-CT200.
+Open the integration and choose **Configure** to decide which optional entities are
+created. Pick a preset, adjust the feature groups and confirm; the confirmation lists
+the entities that will be removed. Saving reloads the integration; nothing is written
+to the CT200.
 
-| Option | Values | Effect in the profile view |
-|---|---|---|
-| View | Full / System profile | System profile hides entities that cannot apply to the equipment below. Full shows again what the profile hid (entities you hid or disabled yourself stay as they are). |
-| Domestic hot water | Automatic (from CT200) / Instantaneous (combi) / DHW storage tank / No hot water | Instantaneous hides extra DHW, its duration, the storage temperature level and thermal disinfection. *No hot water* hides all DHW entities. Automatic uses the type the CT200 reports (`hotWaterSystem`); only `instant` is recognized, storage is never inferred. A heating buffer tank is not a DHW storage tank. |
-| Who drives the room valves? | Unknown / External controller / Bosch thermostatic valves / Mixed | External (another controller, e.g. Homematic IP, drives the room valves) hides the zone valve position. |
-| Bosch open window detection | From system profile / Supported / Not supported | Not supported hides the zone and system window detection entities. *From system profile* means not supported for external valves and shown for Bosch, mixed or unknown valves. A third-party window contact does not count. |
+| Preset | Feature groups |
+|---|---|
+| Combi boiler, room valves driven by another system | Clock program, boost, night and summer/winter switching, away mode, control unit settings |
+| DHW storage tank, Bosch thermostatic valves | Everything except diagnostics |
+| Everything (default) | All groups |
+| Custom | Your own selection |
 
-How entities are hidden:
+| Feature group | Entities |
+|---|---|
+| DHW storage | Extra DHW and its duration, storage temperature level, thermal disinfection (state, weekday, time, last result) |
+| Bosch valves | Zone valve position |
+| Bosch open window detection | Zone and system window detection switches, window status, duration, temperature |
+| Clock program | Program, override setpoint, next setpoint, time to next setpoint, optimum start, heat-up rate, setpoint optimization |
+| Boost | Boost mode, remaining time, duration, temperature |
+| Night and summer/winter switching | Switch modes, thresholds, operating season |
+| Away mode | Away mode, auto away, away temperature |
+| Control unit settings | Child lock, notification light, PIR sensitivity, splash screen, temperature offset |
+| Diagnostics | Chip and PCB temperature |
 
-- Hidden entities are marked *hidden by integration* in the entity registry. They keep
-  their state, history and statistics, stay reachable under **Settings → Entities** and
-  can still be used by their entity ID.
-- **Automations:** actions that target a device, area or label skip hidden entities. Check
-  such automations before switching to the profile view.
-- The profile only reverts what it hid itself. Entities you hid yourself are never
-  touched, and an entity you show again stays visible as long as the profile decision for
-  it does not change.
-- The options dialog lists the entities the profile currently hides. Before saving a
-  selection that changes visibility, a confirmation step lists the entities that will be
-  hidden (with the reason) or shown again.
-- If the CT200 does not report its DHW type at startup, DHW entities keep their current
-  visibility; the profile is applied as soon as the type is reported.
-- Operating modes (manual/automatic, boost, night or summer/winter switching) are not
-  part of the profile: they can change at any time and never hide entities.
+Core entities (zone climate and temperatures, manual setpoint, heating curve, supply
+limits and setpoint, DHW mode, state and temperature, boiler data, outdoor and indoor
+temperature and humidity) are always created.
 
-New installations start with the profile view; existing installations keep the full
-view until you switch.
+- Entities of unselected groups are not created and their values are not polled.
+- Their registry entries are removed; history stays in the recorder. Selecting the group
+  again brings them back with the same entity ID and your settings.
+- The first page shows the DHW type the CT200 reports (`instant` = combi boiler).
 
 ### Devices
 
@@ -80,38 +81,49 @@ Device names are translated (e.g. German: *Bedienteil EasyControl CT200*, *Heizz
 
 ### Values that depend on the operating mode
 
-Some values only mean something in a certain mode. They are never hidden; instead:
+Some values only mean something in a certain mode. They are never removed for that;
+instead, based on the freshly polled mode:
 
 - **Shown as unknown** while not applicable (instead of placeholders like 0 °C or 0 min):
-  next setpoint, time to next setpoint and optimum start outside the zone's automatic
-  mode, the clock override setpoint when no override is active, the remaining boost time
+  next setpoint, time to next setpoint and optimum start while the zone is in manual mode
+  or off; the clock override setpoint outside automatic mode; the remaining boost time
   while boost is off.
-- **Settings keep their value** and get the attributes `applies` and `inactive_reason`:
-  manual setpoint (manual mode), clock program and heat-up rate (automatic mode), night
-  threshold (night switch off), summer/winter threshold (switch not automatic), window
-  detection duration and temperature (window detection off).
+- **Settings keep their value** and get the attributes `applies` and `inactive_reason`.
+  They do not apply: the manual setpoint outside manual mode; clock program and heat-up
+  rate outside automatic mode; the night threshold while the night switch is off; the
+  summer/winter threshold while that switch is off; window detection duration and
+  temperature while window detection is off.
+- A clock override setpoint of 0 °C is shown as unknown (display rule: the CT200 reports
+  0 when no override is set).
 
-If the mode itself is unknown or stale, the values are shown unchanged.
+If the mode is unknown, stale or reports a value the integration does not know, the
+values are shown unchanged without these attributes.
 
 ## Upgrade notes
 
 ### v0.5.0
 
-- **Device layout.** The CT200 and the former *Thermostat* device are one root device
-  (*EasyControl CT200*); zone, heating circuit, hot water and heat source are its
-  sub-devices with translated names. Existing devices are migrated in place: device IDs,
-  areas, your own names, entity IDs and history are kept.
-- **Entity names** are now short and prefixed by the device name (e.g. *Heizkreis 1
-  Heating Curve Min*). Only the displayed names change; entity IDs stay the same. The
-  zone climate entity is named after its zone device.
+- **Entities (options)** replace the v0.4.0 system profile: instead of hiding entities,
+  unselected feature groups are not created at all (see *Configuration*). After the
+  upgrade all groups are selected until you choose a preset.
+- **Device layout.** One root device *EasyControl CT200* (the former *Bosch CT200* hub
+  and *Thermostat* device) with the sub-devices zone, heating circuit, hot water and heat
+  source, all with translated names and new device identifiers. Entities move to the new
+  devices automatically; entity IDs and history are kept. The old devices stay empty and
+  can be deleted under *Settings → Devices*. There is no automatic migration: areas or
+  names you set on the old devices, and automations that target them by device, have to
+  be moved to the new devices.
+- **Entity names** are short and prefixed by the device name (e.g. *Heizkreis 1 Heating
+  Curve Min*); only displayed names change. The zone climate entity is named after its
+  zone device.
 - **Mode-dependent values** show *unknown* when they do not apply (see *Configuration*).
-  Automations that compared e.g. the next setpoint with 0 should check for `unknown`.
-- The system profile dialog previews visibility changes before saving.
+- The open window detection switch now reads and writes the CT200's `on`/`off` values.
+- Upgrading from a version before v0.3.2 leaves the former thermal disinfection number
+  entity behind; delete it under *Settings → Entities*.
 
 ### v0.4.0
 
-- New **system profile** options (see *Configuration*). Existing installations keep the
-  full view, so nothing changes until you opt in.
+- System profile options that hid entities (replaced by *Entities* in v0.5.0).
 
 ### v0.3.2
 

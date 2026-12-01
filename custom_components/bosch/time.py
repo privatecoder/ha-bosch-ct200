@@ -7,11 +7,11 @@ import logging
 
 from homeassistant.components.time import TimeEntity
 from homeassistant.exceptions import ServiceValidationError
-from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .bosch_entity import BoschCoordinatorEntity, BoschEntity, resolve_source_path
-from .const import COORDINATOR, DOMAIN, GATEWAY, NUMBER, TIME, UUID
+from .const import COORDINATOR, DOMAIN, GATEWAY, TIME, UUID
+from .scope import in_scope
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -41,51 +41,6 @@ def time_to_minutes(value: dt_time) -> int:
     return value.hour * 60 + value.minute
 
 
-def _migrate_number_entity(registry, config_entry, unique_id: str) -> None:
-    """Replace the pre-v0.3.2 number entity with a time entity registry entry.
-
-    The user's settings of the old entry (enabled/visible state, name, icon,
-    area, labels, aliases, categories) are carried over, and its object ID is
-    suggested for the new entity (HA appends a suffix if it is taken). An
-    existing time entry is kept as is. The old entry is removed only after the
-    new one exists.
-    """
-    old_entity_id = registry.async_get_entity_id(NUMBER, DOMAIN, unique_id)
-    if old_entity_id is None:
-        return
-    old = registry.async_get(old_entity_id)
-    if registry.async_get_entity_id(TIME, DOMAIN, unique_id) is None and old is not None:
-        new = registry.async_get_or_create(
-            TIME,
-            DOMAIN,
-            unique_id,
-            config_entry=config_entry,
-            suggested_object_id=old_entity_id.split(".", 1)[1],
-            disabled_by=old.disabled_by,
-            hidden_by=old.hidden_by,
-        )
-        registry.async_update_entity(
-            new.entity_id,
-            # HA may apply "disable new entities" on creation; keep the old state.
-            disabled_by=old.disabled_by,
-            hidden_by=old.hidden_by,
-            name=old.name,
-            icon=old.icon,
-            area_id=old.area_id,
-            labels=old.labels.copy(),
-            # Copy keeps the container type (ordered on newer HA versions).
-            aliases=old.aliases.copy(),
-            categories=old.categories.copy(),
-        )
-        _LOGGER.warning(
-            "%s is now the time entity %s (set it with time.set_value); update "
-            "automations and dashboards that used the old entity",
-            old_entity_id,
-            new.entity_id,
-        )
-    registry.async_remove(old_entity_id)
-
-
 async def async_setup_entry(hass, config_entry, async_add_entities):
     """Set up Bosch REST time entities from a config entry."""
     uuid = config_entry.data[UUID]
@@ -93,17 +48,14 @@ async def async_setup_entry(hass, config_entry, async_add_entities):
     coordinator = data[COORDINATOR]
     gateway = data[GATEWAY]
 
-    registry = er.async_get(hass)
-    entities = []
-    for dhw in gateway.dhw_circuits:
-        entity = RestDhwThermalDisinfectTime(
+    entities = [
+        RestDhwThermalDisinfectTime(
             coordinator=coordinator, hass=hass, uuid=uuid, dhw=dhw, gateway=gateway
         )
-        _migrate_number_entity(registry, config_entry, entity.unique_id)
-        entities.append(entity)
-
-    data[TIME] = entities
-    async_add_entities(entities)
+        for dhw in gateway.dhw_circuits
+    ]
+    data[TIME] = in_scope(config_entry, gateway, entities)
+    async_add_entities(data[TIME])
     return True
 
 
@@ -118,7 +70,6 @@ class RestDhwThermalDisinfectTime(BoschCoordinatorEntity, BoschEntity, TimeEntit
         """Initialize the entity."""
         CoordinatorEntity.__init__(self, coordinator)
         self._dhw = dhw
-        # Same unique ID as the former number entity (different domain).
         self._attr_unique_id = f"{uuid}{dhw.id}_{self.ATTRIBUTE}"
         self._source_path = resolve_source_path(dhw, self.ATTRIBUTE)
         BoschEntity.__init__(self, hass=hass, uuid=uuid, bosch_object=dhw, gateway=gateway)

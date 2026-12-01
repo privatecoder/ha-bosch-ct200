@@ -137,16 +137,44 @@ def test_boost_remaining_unknown_while_boost_off():
         ("night_threshold", "night_switch_mode", "off", False),
         ("night_threshold", "night_switch_mode", "automatic", True),
         ("suwi_threshold", "suwi_switch_mode", "automatic", True),
-        ("suwi_threshold", "suwi_switch_mode", "forced", False),
+        ("suwi_threshold", "suwi_switch_mode", "off", False),
+        ("suwi_threshold", "suwi_switch_mode", "forced", None),
+        ("night_threshold", "night_switch_mode", "", None),
+        ("night_threshold", "night_switch_mode", "unknown", None),
     ],
 )
 def test_thresholds_keep_value_and_flag_applicability(key, mode_attr, mode, applies):
     sensor = _hc_sensor(_hc(**{mode_attr: mode, key: 15.0}), key)
     assert sensor.native_value == 15.0  # presets keep their value
-    assert sensor.extra_state_attributes["applies"] is applies
+    attributes = sensor.extra_state_attributes
+    if applies is None:
+        assert attributes is None  # unknown mode value: relevance left open
+    else:
+        assert attributes["applies"] is applies
 
 
-@pytest.mark.parametrize(("enabled", "applies"), [("off", False), ("on", True)])
+@pytest.mark.parametrize(
+    ("boost", "expected"),
+    [("off", None), ("on", 42.0), ("", 42.0), ("weird", 42.0)],
+)
+def test_boost_remaining_only_suppressed_for_confirmed_off(boost, expected):
+    sensor = _hc_sensor(_hc(boost_mode=boost, boost_remaining_time=42.0), "boost_remaining_time")
+    assert sensor.native_value == expected
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [("on", True), ("true", True), ("off", False), ("false", False), ("", None), ("x", None), (None, None)],
+)
+def test_decode_on_off(value, expected):
+    from custom_components.bosch.relevance import decode_on_off
+
+    assert decode_on_off(value) is expected
+
+
+@pytest.mark.parametrize(
+    ("enabled", "applies"), [("off", False), ("on", True), ("false", False), ("true", True)]
+)
 def test_window_detection_settings(enabled, applies):
     gateway = _gateway(system={WINDOW_ENABLED_PATH: {"value": enabled}})
     gateway.set_resource_value = MagicMock()

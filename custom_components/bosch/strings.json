@@ -104,55 +104,45 @@
   "options": {
     "step": {
       "init": {
-        "title": "System profile",
-        "description": "Describe the installed equipment. In the **profile view** the integration hides entities that cannot apply to this equipment. Hidden entities keep their state and history and can still be used by their entity ID, but actions that target a device, area or label skip them. Nothing is written to the CT200.\n\nDHW type reported by the CT200: **{detected_dhw}** (last confirmed: {last_dhw})\n\nCurrently hidden by the profile:\n{hidden}",
+        "title": "Entities",
+        "description": "Choose which optional entities the integration creates. Entities of unselected groups are not created and their values are not polled; selecting a group again restores the entities with their previous entity IDs. Nothing is written to the CT200.\n\nDHW type reported by the CT200: **{detected_dhw}** (`instant` = combi boiler).",
         "data": {
-          "view": "View",
-          "dhw_system": "Domestic hot water",
-          "room_valves": "Who drives the room valves?",
-          "window_detection": "Bosch open window detection"
-        },
-        "data_description": {
-          "view": "Profile view hides irrelevant entities. Full view re-shows only what the profile hid.",
-          "dhw_system": "Automatic uses the type reported by the CT200 (instantaneous = combi boiler). A heating buffer tank does not count as DHW storage.",
-          "room_valves": "External: another controller (e.g. Homematic IP) drives the room valves.",
-          "window_detection": "Works only with Bosch thermostatic valves. A third-party window contact does not count."
+          "preset": "Preset"
+        }
+      },
+      "groups": {
+        "title": "Feature groups",
+        "description": "Pre-selected by the preset; adjust as needed. Core entities (zone climate and temperatures, heating curve and supply, DHW mode and temperature, boiler data, outdoor and indoor temperature) are always created.",
+        "data": {
+          "groups": "Create these groups"
         }
       },
       "confirm": {
-        "title": "Confirm changes",
-        "description": "Saving these options changes the visibility of these entities (nothing is written to the CT200).\n\n**Will be hidden:**\n{hide}\n\n**Will be shown again:**\n{show}\n\nActions that target a device, area or label skip hidden entities."
+        "title": "Confirm",
+        "description": "Saving reloads the integration.\n\n**Entities that will be removed** (history is kept; they come back with the same entity ID when the group is selected again):\n\n{removed}\n\n**Groups that will be added:** {added}"
       }
     }
   },
   "selector": {
-    "view": {
+    "preset": {
       "options": {
-        "full": "Full",
-        "profile": "System profile"
+        "combi_external_rooms": "Combi boiler, room valves driven by another system",
+        "storage_bosch_valves": "DHW storage tank, Bosch thermostatic valves",
+        "all": "Everything",
+        "custom": "Custom"
       }
     },
-    "dhw_system": {
+    "groups": {
       "options": {
-        "auto": "Automatic (from CT200)",
-        "instant": "Instantaneous / combi boiler",
-        "storage": "DHW storage tank",
-        "none": "No hot water"
-      }
-    },
-    "room_valves": {
-      "options": {
-        "unknown": "Unknown",
-        "external": "External controller",
-        "bosch": "Bosch thermostatic valves",
-        "mixed": "Mixed"
-      }
-    },
-    "window_detection": {
-      "options": {
-        "from_profile": "From system profile",
-        "supported": "Supported",
-        "unsupported": "Not supported"
+        "dhw_storage": "DHW storage: extra DHW, storage temperature, thermal disinfection",
+        "bosch_valves": "Bosch valves: zone valve position",
+        "window_detection": "Bosch open window detection",
+        "clock_program": "Clock program: program, override, next setpoint, optimum start, optimization",
+        "boost": "Boost",
+        "night_summer_winter": "Night and summer/winter switching",
+        "away": "Away mode",
+        "control_unit": "Control unit settings: child lock, light, PIR, splash screen, temperature offset",
+        "diagnostics": "Diagnostics: chip and PCB temperature"
       }
     }
   },

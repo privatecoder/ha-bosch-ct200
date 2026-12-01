@@ -726,6 +726,10 @@ class RestGatewayWrapper:
             return parts[2]
         return None
 
+    def exclude_paths(self, paths: set[str]) -> None:
+        """Stop polling `paths` (entities using them are not created)."""
+        self._bulk_blacklist.update(paths)
+
     async def read_resource_live(self, path: str) -> dict[str, Any] | None:
         """Read one resource directly from the Bosch cloud, bypassing the cache.
 
