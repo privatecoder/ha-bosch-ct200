@@ -1,6 +1,7 @@
 """REST API Zone wrapper for OAuth2 authentication."""
 from __future__ import annotations
 
+import asyncio
 import base64
 import logging
 from typing import TYPE_CHECKING, Any
@@ -70,6 +71,12 @@ class RestZone:
         self.zone_id = zone_id
         self.device_id = device_id
         self.attr_id = f"/zones/{zone_id}"  # Used by climate platform for naming
+        # Serializes local mode/setpoint commands for this zone. Shared with
+        # the gateway wrapper so number entities and the custom PUT service
+        # wait for a running climate command.
+        lock = getattr(gateway_wrapper, "zone_lock", None)
+        lock = lock(zone_id) if callable(lock) else None
+        self._command_lock = lock if isinstance(lock, asyncio.Lock) else asyncio.Lock()
 
         # Zone data cache
         self._data: dict[str, Any] = {}
@@ -458,29 +465,136 @@ class RestZone:
         wrapper (tests/tools) and treats a falsy result as failure.
         """
         if self._gateway_wrapper is not None:
-            await self._gateway_wrapper.set_resource_value(path, value)
+            # Callers hold self._command_lock (the wrapper's zone lock).
+            await self._gateway_wrapper.set_resource_value(path, value, zone_lock_held=True)
             return
         if not await self.client.set_resource(path, value):
             raise HomeAssistantError(f"Writing {path} failed: rejected by Bosch cloud")
 
-    async def set_temperature(self, temperature: float) -> bool:
-        """Set target temperature.
+    # HA mode -> (zone path suffix, attribute) that holds the writable setpoint
+    # for that mode. temperatureHeatingSetpoint is the effective (read-only,
+    # writeable=0) setpoint the CT200 derives from these.
+    SETPOINT_WRITE_TARGETS = {
+        "heat": ("manualTemperatureHeating", "_manual_temp_heating"),
+        "auto": ("clockOverride/temperatureHeating", "_clock_override_temp"),
+    }
+    # Both writable setpoints declare stepSize 0.5 (PointT metadata).
+    SETPOINT_STEP = 0.5
+    HA_TO_API_MODE = {
+        "heat": "manual",
+        "auto": "automatic",
+        "off": "off",
+    }
+
+    def _validate_mode(self, mode: str) -> str:
+        """Return the PointT mode for an HA mode or raise ServiceValidationError."""
+        api_mode = self.HA_TO_API_MODE.get(mode)
+        if api_mode is None:
+            raise ServiceValidationError(
+                f"Unsupported HVAC mode '{mode}' for zone {self.zone_id}; "
+                f"supported: {', '.join(self.HA_TO_API_MODE)}"
+            )
+        return api_mode
+
+    async def _read_live_mode(self) -> str:
+        """Read the zone mode directly from Bosch (not from the poll cache).
+
+        The cached mode can be stale or overtaken by a change in the Bosch
+        app; it must not select a setpoint write path.
 
         Raises:
-            ServiceValidationError: temperature outside the allowed range
-            HomeAssistantError: the write failed; the confirmed target stays
+            HomeAssistantError: the mode could not be read or is unknown
+        """
+        path = f"/zones/{self.zone_id}/userMode"
+        if self._gateway_wrapper is not None:
+            data = await self._gateway_wrapper.read_resource_live(path)
+        else:
+            data = await self.client.get_resource(path)
+        value = data.get("value") if isinstance(data, dict) else None
+        mode = self._map_mode_to_ha(value)
+        if mode is None:
+            raise HomeAssistantError(
+                f"Cannot set a temperature for zone {self.zone_id}: its current "
+                f"mode could not be confirmed (read {value!r})"
+            )
+        self._hvac_mode = mode
+        return mode
+
+    async def set_temperature(self, temperature: float, hvac_mode: str | None = None) -> bool:
+        """Set the target temperature, optionally together with a new mode.
+
+        Manual mode writes the manual setpoint; automatic mode writes the
+        clock override setpoint. The effective setpoint
+        (temperatureHeatingSetpoint) is read-only and is only taken from the
+        next poll. Without `hvac_mode` the current mode is read live from
+        Bosch first; with `hvac_mode` the mode is written first and the
+        setpoint only if that succeeded.
+
+        Raises:
+            ServiceValidationError: temperature outside the allowed range,
+                unsupported mode, or the (requested or current) mode is off
+            HomeAssistantError: a read/write failed. If the mode had already
+                been changed, the message says so.
         """
         if temperature is None or not (self.min_temp <= temperature <= self.max_temp):
             raise ServiceValidationError(
                 f"Temperature {temperature} is outside the allowed range "
                 f"{self.min_temp}-{self.max_temp} °C for zone {self.zone_id}"
             )
+        steps = temperature / self.SETPOINT_STEP
+        if abs(steps - round(steps)) > 1e-6:
+            raise ServiceValidationError(
+                f"Temperature {temperature} is not a multiple of "
+                f"{self.SETPOINT_STEP} °C for zone {self.zone_id}"
+            )
+        # Unit conversion (e.g. 70.7 °F) leaves float noise: send the exact step.
+        temperature = round(steps) * self.SETPOINT_STEP
+        if hvac_mode is not None:
+            self._validate_mode(hvac_mode)
+            if hvac_mode not in self.SETPOINT_WRITE_TARGETS:
+                raise ServiceValidationError(
+                    f"Cannot set a temperature for zone {self.zone_id} together "
+                    f"with mode '{hvac_mode}'"
+                )
 
-        await self._write(f"/zones/{self.zone_id}/temperatureHeatingSetpoint", temperature)
-        # Bosch accepted the value; the next poll confirms it.
-        self._target_temp = temperature
-        _LOGGER.info("Set temperature for %s to %s", self.zone_id, temperature)
+        async with self._command_lock:
+            if hvac_mode is not None:
+                await self._write_mode(hvac_mode)
+                mode = hvac_mode
+            else:
+                mode = await self._read_live_mode()
+
+            target = self.SETPOINT_WRITE_TARGETS.get(mode)
+            if target is None:
+                raise ServiceValidationError(
+                    f"Cannot set a temperature for zone {self.zone_id} in mode "
+                    f"'{mode}'; switch it to heat (manual) or auto first"
+                )
+            path_suffix, attribute = target
+
+            try:
+                await self._write(f"/zones/{self.zone_id}/{path_suffix}", temperature)
+            except HomeAssistantError as err:
+                if hvac_mode is not None:
+                    raise HomeAssistantError(
+                        f"Zone {self.zone_id} was switched to '{hvac_mode}', but "
+                        f"setting the temperature failed: {err}"
+                    ) from err
+                raise
+            # Bosch accepted the writable setpoint. The effective setpoint is
+            # not assumed; the next poll reads it back.
+            setattr(self, attribute, temperature)
+        _LOGGER.info(
+            "Set %s for %s to %s (mode %s)", path_suffix, self.zone_id, temperature, mode
+        )
         return True
+
+    async def _write_mode(self, mode: str) -> None:
+        """Write the zone mode (caller holds the command lock)."""
+        api_mode = self._validate_mode(mode)
+        await self._write(f"/zones/{self.zone_id}/userMode", api_mode)
+        self._hvac_mode = mode
+        _LOGGER.info("Set HVAC mode for %s to %s", self.zone_id, mode)
 
     async def set_ha_mode(self, mode: str) -> bool:
         """Set HVAC mode.
@@ -489,19 +603,7 @@ class RestZone:
             ServiceValidationError: unsupported mode
             HomeAssistantError: the write failed; the confirmed mode stays
         """
-        mode_map = {
-            "heat": "manual",
-            "auto": "automatic",
-            "off": "off",
-        }
-        api_mode = mode_map.get(mode)
-        if api_mode is None:
-            raise ServiceValidationError(
-                f"Unsupported HVAC mode '{mode}' for zone {self.zone_id}; "
-                f"supported: {', '.join(mode_map)}"
-            )
-
-        await self._write(f"/zones/{self.zone_id}/userMode", api_mode)
-        self._hvac_mode = mode
-        _LOGGER.info("Set HVAC mode for %s to %s", self.zone_id, mode)
+        self._validate_mode(mode)
+        async with self._command_lock:
+            await self._write_mode(mode)
         return True

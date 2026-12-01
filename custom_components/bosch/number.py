@@ -31,6 +31,19 @@ def _validate_range(entity: NumberEntity, value: float) -> None:
         )
 
 
+def _validate_step(entity: NumberEntity, value: float) -> None:
+    """Reject values off the entity's step grid (min + n * step) before writing."""
+    step = entity.native_step
+    if not step:
+        return
+    steps = (value - entity.native_min_value) / step
+    if abs(steps - round(steps)) > 1e-6:
+        raise ServiceValidationError(
+            f"{value} is not a valid value for {entity.name}: it must be "
+            f"{entity.native_min_value} plus a multiple of {step}"
+        )
+
+
 async def async_setup_entry(hass, config_entry, async_add_entities):
     """Set up Bosch REST number entities from a config entry."""
     uuid = config_entry.data[UUID]
@@ -122,9 +135,9 @@ async def async_setup_entry(hass, config_entry, async_add_entities):
                 number_type="extra_dhw_duration",
                 name_suffix="Extra DHW Duration",
                 icon="mdi:timer-outline",
-                min_value=1.0,
-                max_value=1440.0,
-                step=1.0,
+                min_value=15.0,
+                max_value=2880.0,
+                step=15.0,
                 unit="min",
             )
         )
@@ -138,28 +151,14 @@ async def async_setup_entry(hass, config_entry, async_add_entities):
                 number_type="temp_high",
                 name_suffix="High Temperature",
                 icon="mdi:thermometer-high",
-                min_value=30.0,
+                min_value=10.0,
                 max_value=80.0,
-                step=0.5,
+                step=1.0,
                 unit="°C",
             )
         )
-        data_number.append(
-            RestDhwNumber(
-                coordinator=coordinator,
-                hass=hass,
-                uuid=uuid,
-                dhw=dhw,
-                gateway=gateway,
-                number_type="thermal_disinfect_time",
-                name_suffix="Thermal Disinfect Time",
-                icon="mdi:timer-cog-outline",
-                min_value=0.0,
-                max_value=1439.0,
-                step=1.0,
-                unit="min",
-            )
-        )
+        # thermalDisinfect/time (minutes after midnight) is a time entity, see
+        # time.py.
 
     # Away mode temperature
     data_number.append(
@@ -493,7 +492,6 @@ class RestDhwNumber(BoschCoordinatorEntity, BoschEntity, NumberEntity):
     API_PATHS = {
         "extra_dhw_duration": "/dhwCircuits/{dhw_id}/extraDhwDuration",
         "temp_high": "/dhwCircuits/{dhw_id}/temperatureLevels/high",
-        "thermal_disinfect_time": "/dhwCircuits/{dhw_id}/thermalDisinfect/time",
     }
 
     def __init__(
@@ -550,9 +548,16 @@ class RestDhwNumber(BoschCoordinatorEntity, BoschEntity, NumberEntity):
         if not self._dhw or not self._dhw.update_initialized:
             return None
 
-        # Get value from DHW property
+        # Get value from DHW property. A value outside the writable range is
+        # a placeholder (e.g. temperatureLevels/high reads 0 on instantaneous
+        # DHW systems), not a setpoint: report it as unknown.
         value = getattr(self._dhw, self._number_type, None)
-        return float(value) if value is not None else None
+        if value is None:
+            return None
+        value = float(value)
+        if not (self.native_min_value <= value <= self.native_max_value):
+            return None
+        return value
 
     async def async_set_native_value(self, value: float) -> None:
         """Set new value via API; failures raise HomeAssistantError."""
@@ -560,6 +565,7 @@ class RestDhwNumber(BoschCoordinatorEntity, BoschEntity, NumberEntity):
         if not path_template:
             raise HomeAssistantError(f"Unknown number type: {self._number_type}")
         _validate_range(self, value)
+        _validate_step(self, value)
         path = path_template.format(dhw_id=self._dhw.dhw_id)
 
         await self._gateway.set_resource_value(path, value)

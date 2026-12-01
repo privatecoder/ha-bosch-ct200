@@ -5,11 +5,13 @@ import logging
 
 from homeassistant.components.climate import ClimateEntity
 from homeassistant.components.climate.const import (
+    ATTR_HVAC_MODE,
     HVACAction,
     ClimateEntityFeature,
     HVACMode,
 )
-from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
+from homeassistant.const import ATTR_TEMPERATURE, PRECISION_TENTHS, UnitOfTemperature
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity import DeviceInfo
 
 from .bosch_entity import BoschCoordinatorEntity, resolve_source_path
@@ -65,6 +67,7 @@ class RestBoschThermostat(BoschCoordinatorEntity, ClimateEntity):
         # Main path: the climate entity is available while the measured room
         # temperature is fresh (other zone paths may lag behind).
         self._source_path = resolve_source_path(bosch_object, "current_temp")
+        self._target_source_path = resolve_source_path(bosch_object, "target_temperature")
         self._attr_name = f"{self._name_prefix}{bosch_object.name}"
         # Initialise state from the bosch_object so the entity is ready before
         # the first coordinator refresh.
@@ -108,8 +111,34 @@ class RestBoschThermostat(BoschCoordinatorEntity, ClimateEntity):
 
     @property
     def target_temperature(self):
-        """Return the temperature we try to reach."""
+        """Return the temperature we try to reach.
+
+        Unknown while the effective setpoint path is stale, so an old value is
+        never mistaken for the confirmation of a new command.
+        """
+        if self._target_source_path is not None:
+            is_path_fresh = getattr(self._gateway, "is_path_fresh", None)
+            if callable(is_path_fresh) and not is_path_fresh(self._target_source_path):
+                return None
         return self._target_temperature
+
+    @property
+    def precision(self) -> float:
+        """Tenths: every 0.5 °C device step is exact in °C and °F (0.9 °F)."""
+        return PRECISION_TENTHS
+
+    @property
+    def target_temperature_step(self) -> float:
+        """Device step (0.5 °C) in the unit HA shows to the user."""
+        step = getattr(self._bosch_object, "SETPOINT_STEP", 0.5)
+        hass = getattr(self, "hass", None)
+        try:
+            unit = hass.config.units.temperature_unit
+        except AttributeError:
+            unit = UnitOfTemperature.CELSIUS
+        if unit == UnitOfTemperature.FAHRENHEIT:
+            return round(step * 1.8, 2)
+        return step
 
     @property
     def min_temp(self):
@@ -192,8 +221,17 @@ class RestBoschThermostat(BoschCoordinatorEntity, ClimateEntity):
         ServiceValidationError); the confirmed setpoint stays unchanged.
         """
         temperature = kwargs.get(ATTR_TEMPERATURE)
-        _LOGGER.debug("Setting target temperature %s.", temperature)
-        await self._bosch_object.set_temperature(temperature)
+        hvac_mode = kwargs.get(ATTR_HVAC_MODE)
+        _LOGGER.debug("Setting target temperature %s (mode %s).", temperature, hvac_mode)
+        if hvac_mode is None:
+            await self._bosch_object.set_temperature(temperature)
+        else:
+            try:
+                await self._bosch_object.set_temperature(temperature, hvac_mode=hvac_mode)
+            except HomeAssistantError:
+                # The mode may already have been changed: read the state back.
+                await self.coordinator.async_request_refresh()
+                raise
         await self.coordinator.async_request_refresh()
 
     async def async_set_preset_mode(self, preset_mode):

@@ -294,6 +294,7 @@ async def test_rest_zone_set_ha_mode_writes_user_mode():
     gateway_wrapper.set_resource_value.assert_awaited_once_with(
         "/zones/zn1/userMode",
         "automatic",
+        zone_lock_held=True,
     )
     assert zone.hvac_mode == "auto"
 
@@ -837,6 +838,7 @@ def _load_bosch_init_runtime_module():
             SELECT="select",
             SENSOR="sensor",
             SWITCH="switch",
+            TIME="time",
             UUID="uuid",
         ),
         "custom_components.bosch.pointt_rest_client": _module_with_attrs(

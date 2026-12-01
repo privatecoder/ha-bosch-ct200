@@ -27,6 +27,7 @@ from .const import (
     SELECT,
     SENSOR,
     SWITCH,
+    TIME,
     UUID,
 )
 from .energy_history import async_setup_energy_import
@@ -37,7 +38,7 @@ from .services import async_register_services, async_remove_services
 
 _LOGGER = logging.getLogger(__name__)
 
-PLATFORMS = [CLIMATE, SENSOR, BINARY_SENSOR, NUMBER, SELECT, SWITCH]
+PLATFORMS = [CLIMATE, SENSOR, BINARY_SENSOR, NUMBER, SELECT, SWITCH, TIME]
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:

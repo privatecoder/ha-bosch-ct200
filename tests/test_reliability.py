@@ -392,10 +392,18 @@ async def test_climate_rejected_put_raises_and_keeps_target():
     """Climate set_temperature surfaces the failure and keeps the confirmed setpoint."""
     wrapper, client, _, _ = _make_wrapper()
     zone = RestZone(client=client, zone_id="zn1", device_id="123456789", gateway_wrapper=wrapper)
-    await _seed(wrapper, {ZONE_TEMP: 19.0, "/zones/zn1/temperatureHeatingSetpoint": 21.5})
+    await _seed(
+        wrapper,
+        {
+            ZONE_TEMP: 19.0,
+            "/zones/zn1/temperatureHeatingSetpoint": 21.5,
+            "/zones/zn1/userMode": "manual",
+        },
+    )
     await zone.update()
     coordinator = _coordinator()
     climate = RestBoschThermostat(coordinator, MagicMock(), "uuid-1", zone, wrapper)
+    client.get_resource = AsyncMock(return_value={"value": "manual"})
     client.set_resource = AsyncMock(side_effect=_http_error(400))
 
     with pytest.raises(HomeAssistantError):
