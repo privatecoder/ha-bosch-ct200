@@ -105,7 +105,7 @@
     "step": {
       "init": {
         "title": "Anlagenprofil",
-        "description": "Beschreibe die vorhandene Ausstattung. In der **Profilansicht** blendet die Integration Entitäten aus, die für diese Ausstattung nicht gelten. Ausgeblendete Entitäten behalten Zustand und Verlauf und bleiben über ihre Entity-ID nutzbar; Aktionen, die ein Gerät, einen Bereich oder ein Label als Ziel haben, überspringen sie aber. An den CT200 wird nichts geschrieben.\n\nVom CT200 gemeldete Warmwasser-Bauart: **{detected_dhw}**\n\nDerzeit vom Profil ausgeblendet:\n{hidden}",
+        "description": "Beschreibe die vorhandene Ausstattung. In der **Profilansicht** blendet die Integration Entitäten aus, die für diese Ausstattung nicht gelten. Ausgeblendete Entitäten behalten Zustand und Verlauf und bleiben über ihre Entity-ID nutzbar; Aktionen, die ein Gerät, einen Bereich oder ein Label als Ziel haben, überspringen sie aber. An den CT200 wird nichts geschrieben.\n\nVom CT200 gemeldete Warmwasser-Bauart: **{detected_dhw}** (zuletzt bestätigt: {last_dhw})\n\nDerzeit vom Profil ausgeblendet:\n{hidden}",
         "data": {
           "view": "Ansicht",
           "dhw_system": "Warmwasserbereitung",
@@ -124,7 +124,7 @@
   "selector": {
     "view": {
       "options": {
-        "full": "Vollständig (alle Entitäten)",
+        "full": "Vollständig",
         "profile": "Anlagenprofil"
       }
     },

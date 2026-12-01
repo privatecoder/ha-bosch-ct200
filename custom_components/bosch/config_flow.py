@@ -445,7 +445,7 @@ class BoschOptionsFlow(config_entries.OptionsFlow):
             return self.async_create_entry(data={**self.config_entry.options, **user_input})
 
         current = profile_options(dict(self.config_entry.options))
-        detected = self._detected_dhw_system()
+        detected, last_confirmed = self._detected_dhw_system()
 
         def _select(key, options):
             return selector.SelectSelector(
@@ -476,7 +476,8 @@ class BoschOptionsFlow(config_entries.OptionsFlow):
             step_id="init",
             data_schema=schema,
             description_placeholders={
-                "detected_dhw": detected or "-",
+                "detected_dhw": detected,
+                "last_dhw": last_confirmed,
                 "hidden": self._hidden_by_profile(),
             },
         )
@@ -485,22 +486,17 @@ class BoschOptionsFlow(config_entries.OptionsFlow):
         data = self.hass.data.get(DOMAIN, {}).get(self.config_entry.data.get(UUID), {})
         return data if isinstance(data, dict) else {}
 
-    def _detected_dhw_system(self) -> str | None:
-        """Describe the DHW type: fresh value, else 'unknown' (+ last confirmed)."""
+    def _detected_dhw_system(self) -> tuple[str, str]:
+        """Return (fresh DHW type, last confirmed DHW type); '—' when unknown."""
         data = self._runtime_data()
         gateway = data.get(GATEWAY)
         if gateway is None:
-            return None
+            return "—", "—"
         confirmed = data.get("profile_state", {}).get("confirmed_dhw", {})
-        parts = []
-        for dhw_id, value in fresh_dhw_systems(gateway).items():
-            if value is not None:
-                parts.append(value)
-            elif confirmed.get(dhw_id):
-                parts.append(f"unknown (last confirmed: {confirmed[dhw_id]})")
-            else:
-                parts.append("unknown")
-        return ", ".join(parts) or None
+        fresh = fresh_dhw_systems(gateway)
+        current = ", ".join(value or "—" for value in fresh.values()) or "—"
+        last = ", ".join(confirmed.get(dhw_id) or "—" for dhw_id in fresh) or "—"
+        return current, last
 
     def _hidden_by_profile(self) -> str:
         """Entities the profile currently hides, as a Markdown list."""

@@ -401,15 +401,16 @@ def _options_flow(options, hot_water_system="instant", fresh=True, confirmed=Non
 @pytest.mark.parametrize(
     ("fresh", "confirmed", "expected"),
     [
-        (True, None, "instant"),
-        (False, None, "unknown"),
-        (False, {"dhw1": "instant"}, "unknown (last confirmed: instant)"),
+        (True, None, ("instant", "—")),
+        (False, None, ("—", "—")),
+        (False, {"dhw1": "instant"}, ("—", "instant")),
     ],
 )
 async def test_options_flow_detection_text(fresh, confirmed, expected):
     flow = _options_flow({}, fresh=fresh, confirmed=confirmed)
     result = await flow.async_step_init()
-    assert result["description_placeholders"]["detected_dhw"] == expected
+    placeholders = result["description_placeholders"]
+    assert (placeholders["detected_dhw"], placeholders["last_dhw"]) == expected
 
 
 @pytest.mark.asyncio
@@ -418,7 +419,11 @@ async def test_options_flow_shows_defaults_and_detection():
     result = await flow.async_step_init()
 
     assert result["type"] == "form"
-    assert result["description_placeholders"] == {"detected_dhw": "instant", "hidden": "-"}
+    assert result["description_placeholders"] == {
+        "detected_dhw": "instant",
+        "last_dhw": "—",
+        "hidden": "-",
+    }
     defaults = {str(key): key.default() for key in result["data_schema"].schema}
     assert defaults == {
         "view": "full",
@@ -448,3 +453,34 @@ async def test_options_flow_saves_merged_options():
         "window_detection": "from_profile",
         "something_else": 1,
     }
+
+
+@pytest.mark.asyncio
+async def test_profile_reapplied_only_when_needed(registry_hass, monkeypatch):
+    """Token update, stale or repeated DHW type: no call; new type / options: one call."""
+    gateway = _gateway(detected=None, fresh=False)
+    integration, entry, coordinator = _hook_env(registry_hass, gateway, {"view": "profile"})
+    integration._async_setup_profile(registry_hass, entry, coordinator)
+    listener = coordinator.async_add_listener.call_args.args[0]
+    real_apply = integration._async_apply_profile
+    spy = MagicMock(side_effect=real_apply)
+    monkeypatch.setattr(integration, "_async_apply_profile", spy)
+
+    entry.data = {"uuid": U, "access_token": "new"}  # token update
+    await integration._async_entry_updated(registry_hass, entry)
+    listener()  # still no fresh DHW type
+    assert spy.call_count == 0
+
+    gateway.dhw_circuits[0].hot_water_system = "instant"
+    gateway.is_path_fresh = lambda path: True
+    listener()  # first fresh type
+    assert spy.call_count == 1
+
+    listener()  # same type again
+    gateway.is_path_fresh = lambda path: False
+    listener()  # stale
+    assert spy.call_count == 1
+
+    entry.options = {"view": "profile", "room_valves": "external"}
+    await integration._async_entry_updated(registry_hass, entry)
+    assert spy.call_count == 2
