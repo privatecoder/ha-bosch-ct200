@@ -837,6 +837,7 @@ def _load_bosch_init_runtime_module():
             SELECT="select",
             SENSOR="sensor",
             SWITCH="switch",
+            TIME="time",
             UUID="uuid",
         ),
         "custom_components.bosch.pointt_rest_client": _module_with_attrs(

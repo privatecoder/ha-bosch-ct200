@@ -463,11 +463,24 @@ class RestZone:
         if not await self.client.set_resource(path, value):
             raise HomeAssistantError(f"Writing {path} failed: rejected by Bosch cloud")
 
+    # HA mode -> (zone path suffix, attribute) that holds the writable setpoint
+    # for that mode. temperatureHeatingSetpoint is the effective (read-only,
+    # writeable=0) setpoint the CT200 derives from these.
+    SETPOINT_WRITE_TARGETS = {
+        "heat": ("manualTemperatureHeating", "_manual_temp_heating"),
+        "auto": ("clockOverride/temperatureHeating", "_clock_override_temp"),
+    }
+
     async def set_temperature(self, temperature: float) -> bool:
-        """Set target temperature.
+        """Set the target temperature for the current zone mode.
+
+        Manual mode writes the manual setpoint; automatic mode writes the
+        temporary clock override (valid until the next switch point). The
+        effective setpoint is read-only and follows on the next poll.
 
         Raises:
-            ServiceValidationError: temperature outside the allowed range
+            ServiceValidationError: temperature outside the allowed range, or
+                the zone is off / its mode is unknown
             HomeAssistantError: the write failed; the confirmed target stays
         """
         if temperature is None or not (self.min_temp <= temperature <= self.max_temp):
@@ -476,8 +489,17 @@ class RestZone:
                 f"{self.min_temp}-{self.max_temp} °C for zone {self.zone_id}"
             )
 
-        await self._write(f"/zones/{self.zone_id}/temperatureHeatingSetpoint", temperature)
+        target = self.SETPOINT_WRITE_TARGETS.get(self._hvac_mode)
+        if target is None:
+            raise ServiceValidationError(
+                f"Cannot set a temperature for zone {self.zone_id} in mode "
+                f"'{self._hvac_mode}'; switch it to heat (manual) or auto first"
+            )
+        path_suffix, attribute = target
+
+        await self._write(f"/zones/{self.zone_id}/{path_suffix}", temperature)
         # Bosch accepted the value; the next poll confirms it.
+        setattr(self, attribute, temperature)
         self._target_temp = temperature
         _LOGGER.info("Set temperature for %s to %s", self.zone_id, temperature)
         return True
