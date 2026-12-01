@@ -292,3 +292,40 @@ async def test_stale_effective_setpoint_is_unknown():
     await zone.update()
     climate._handle_coordinator_update()
     assert climate.target_temperature == 22.0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("device_c", "shown_f"), [(21.5, 70.7), (22.0, 71.6), (5.0, 41.0)])
+async def test_fahrenheit_round_trip_of_displayed_setpoint(device_c, shown_f):
+    """The °F value HA shows can be sent back and reaches Bosch as the exact step."""
+    from homeassistant.const import UnitOfTemperature
+    from homeassistant.helpers.temperature import display_temp
+    from homeassistant.util.unit_conversion import TemperatureConverter
+
+    climate, _, client, _ = await _climate("manual")
+    climate.hass.config.units.temperature_unit = UnitOfTemperature.FAHRENHEIT
+    client.get_resource = AsyncMock(return_value={"value": "manual"})
+
+    shown = display_temp(
+        climate.hass, device_c, UnitOfTemperature.CELSIUS, climate.precision
+    )
+    assert shown == shown_f
+    assert climate.target_temperature_step == 0.9
+
+    # HA's set_temperature service converts the user's °F value to the entity unit.
+    back = TemperatureConverter.convert(
+        shown, UnitOfTemperature.FAHRENHEIT, UnitOfTemperature.CELSIUS
+    )
+    await climate.async_set_temperature(temperature=back)
+
+    assert _writes(client) == [(MANUAL, device_c)]
+
+
+def test_celsius_step_and_precision():
+    from homeassistant.const import PRECISION_TENTHS, UnitOfTemperature
+
+    zone = RestZone(client=MagicMock(), zone_id="zn1", device_id="d")
+    climate = RestBoschThermostat(_coordinator(), MagicMock(), "uuid-1", zone, MagicMock())
+    climate.hass.config.units.temperature_unit = UnitOfTemperature.CELSIUS
+    assert climate.target_temperature_step == 0.5
+    assert climate.precision == PRECISION_TENTHS

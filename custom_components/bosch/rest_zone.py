@@ -547,6 +547,8 @@ class RestZone:
                 f"Temperature {temperature} is not a multiple of "
                 f"{self.SETPOINT_STEP} °C for zone {self.zone_id}"
             )
+        # Unit conversion (e.g. 70.7 °F) leaves float noise: send the exact step.
+        temperature = round(steps) * self.SETPOINT_STEP
         if hvac_mode is not None:
             self._validate_mode(hvac_mode)
             if hvac_mode not in self.SETPOINT_WRITE_TARGETS:
