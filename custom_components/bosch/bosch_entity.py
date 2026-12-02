@@ -16,6 +16,25 @@ class BoschCoordinatorEntity(CoordinatorEntity):
 
     _source_path: str | None = None
 
+    async def async_added_to_hass(self) -> None:
+        """Take the state from the data already polled.
+
+        The first coordinator refresh runs before the platforms add their
+        entities, so entities that keep a cached value would stay unknown
+        until the next poll. Home Assistant writes the first state itself.
+        """
+        await super().async_added_to_hass()
+        if self.coordinator.last_update_success:
+            self._refresh_from_cache()
+
+    def _refresh_from_cache(self) -> None:
+        """Update cached values from the wrapper without writing state."""
+
+    def _handle_coordinator_update(self) -> None:
+        """Refresh cached values, then write the state."""
+        self._refresh_from_cache()
+        super()._handle_coordinator_update()
+
     @property
     def available(self) -> bool:
         """Return True if the coordinator succeeded and the source is fresh."""

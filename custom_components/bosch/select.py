@@ -260,13 +260,11 @@ class RestSystemSelect(BoschCoordinatorEntity, BoschEntity, SelectEntity):
         _LOGGER.info("Set system %s to %s", self._select_type, option)
         await self.coordinator.async_request_refresh()
 
-    def _handle_coordinator_update(self):
-        """Handle updated data from the coordinator."""
+    def _refresh_from_cache(self) -> None:
+        """Take the option from the system cache."""
         path = self.API_PATHS.get(self._select_type)
         if not path:
             return
-        cache = self._gateway_wrapper.system_cache
-        data = cache.get(path)
+        data = self._gateway_wrapper.system_cache.get(path)
         if data and "value" in data:
             self._value = str(data["value"])
-        self.async_write_ha_state()

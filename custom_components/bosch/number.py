@@ -460,19 +460,17 @@ class RestSystemNumber(BoschCoordinatorEntity, BoschEntity, NumberEntity):
         await self.coordinator.async_request_refresh()
 
 
-    def _handle_coordinator_update(self):
-        """Handle updated data from the coordinator."""
+    def _refresh_from_cache(self) -> None:
+        """Take the value from the system cache."""
         path = self.API_PATHS.get(self._number_type)
         if not path:
             return
-        cache = self._gateway_wrapper.system_cache
-        data = cache.get(path)
+        data = self._gateway_wrapper.system_cache.get(path)
         if data and "value" in data:
             try:
                 self._value = float(data["value"])
             except (ValueError, TypeError):
                 pass
-        self.async_write_ha_state()
 
 
 class RestDhwNumber(BoschCoordinatorEntity, BoschEntity, NumberEntity):
