@@ -840,3 +840,29 @@ async def test_today_page_still_needs_its_announced_rows():
 
     assert importer.last_error_info["phase"] == "page"
     assert recorder.rows == {}
+
+
+@pytest.mark.asyncio
+async def test_recorder_error_log_does_not_contain_the_uuid(caplog):
+    """A database error text can carry the statistic ID (slug of the UUID)."""
+    import logging
+
+    uuid = "AB12CD34-EF56-4A1B-9C0D-112233445566"
+    client = FakeClient(_history(date(2026, 11, 20), 9))
+    hass = MagicMock()
+    importer = EnergyHistoryImporter(hass, client, uuid)
+    statistic_id = importer.heating_statistic_id
+
+    async def _db_error(statistic_id_arg, types):
+        raise RuntimeError(f"(sqlite3.OperationalError) no such table [parameters: ('{statistic_id}',)]")
+
+    importer._async_get_last_statistic = AsyncMock(side_effect=_db_error)
+    importer._async_recorder_ready = AsyncMock(return_value=True)
+    caplog.set_level(logging.DEBUG)
+
+    await importer.async_run()
+
+    assert "Energy history import failed" in caplog.text
+    slug = statistic_id.split("gas_heating_", 1)[1]
+    assert uuid not in caplog.text and slug not in caplog.text
+    assert importer.last_error_info["type"] == "RuntimeError"

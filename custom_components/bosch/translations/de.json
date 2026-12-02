@@ -3,42 +3,42 @@
     "title": "Bosch CT200",
     "step": {
       "oauth_browser": {
-        "title": "Bosch SingleKey ID Authorization",
-        "description": "1. Left-click and open the authorization link [here]({auth_url})\n\n2. Log in with your Bosch ID credentials\n\n3. After login, the browser may stay on a redirection page. This is expected.\n\n4. Open browser DevTools (F12) and switch to the Network tab.\n\n5. Find the blocked request starting with 'com.bosch.tt.dashtt.pointt://app/login?code=...'\n\n6. Right-click it and copy the full request URL.\n\n7. Paste the complete URL below. The integration will extract the authorization code automatically.",
+        "title": "Anmeldung mit Bosch SingleKey ID",
+        "description": "1. Im Desktop-Browser die Entwicklertools öffnen (F12), zum Tab „Netzwerk“ wechseln und „Log beibehalten“ (Preserve log) aktivieren.\n\n2. In diesem Tab den Anmeldelink [hier]({auth_url}) öffnen und mit der Bosch ID anmelden.\n\n3. Nach der Anmeldung kann die Seite leer bleiben oder auf einer Weiterleitung stehen bleiben. Das ist normal.\n\n4. Im Netzwerk-Tab die Anfrage suchen, die mit 'com.bosch.tt.dashtt.pointt://app/login?code=...' beginnt.\n\n5. Ihre vollständige URL kopieren (Rechtsklick → URL kopieren).\n\n6. Unten einfügen, nur in diesem Dialog. Die Integration liest den Code daraus.",
         "data": {
-          "code": "Full redirect URL or authorization code"
+          "code": "Vollständige Weiterleitungs-URL oder Autorisierungscode"
         }
       },
       "reauth_confirm": {
-        "title": "Re-authenticate Bosch CT200",
-        "description": "The stored refresh token was rejected by Bosch SingleKey ID and a new sign-in is required. The most common cause is that the same Bosch account was used to sign in again elsewhere (for example in the EasyControl mobile app), which invalidates older refresh tokens.\n\n1. Left-click and open the authorization link [here]({auth_url})\n\n2. Log in with your Bosch ID credentials\n\n3. After login, the browser may stay on a redirection page. This is expected.\n\n4. Open browser DevTools (F12) and switch to the Network tab.\n\n5. Find the blocked request starting with 'com.bosch.tt.dashtt.pointt://app/login?code=...'\n\n6. Right-click it and copy the full request URL.\n\n7. Paste the complete URL below. The integration will extract the authorization code automatically.",
+        "title": "Bosch CT200 neu anmelden",
+        "description": "Bosch SingleKey ID hat das gespeicherte Token abgelehnt, deshalb ist eine neue Anmeldung nötig. Das kann zum Beispiel nach einer erneuten Anmeldung mit demselben Bosch-Konto an anderer Stelle (etwa in der EasyControl-App), nach einer Passwortänderung oder nach Ablauf des Tokens passieren. Melde dich mit einem Konto an, das Zugriff auf den eingerichteten CT200 hat.\n\n1. Im Desktop-Browser die Entwicklertools öffnen (F12), zum Tab „Netzwerk“ wechseln und „Log beibehalten“ (Preserve log) aktivieren.\n\n2. In diesem Tab den Anmeldelink [hier]({auth_url}) öffnen und mit der Bosch ID anmelden.\n\n3. Nach der Anmeldung kann die Seite leer bleiben oder auf einer Weiterleitung stehen bleiben. Das ist normal.\n\n4. Im Netzwerk-Tab die Anfrage suchen, die mit 'com.bosch.tt.dashtt.pointt://app/login?code=...' beginnt.\n\n5. Ihre vollständige URL kopieren (Rechtsklick → URL kopieren).\n\n6. Unten einfügen, nur in diesem Dialog. Die Integration liest den Code daraus.",
         "data": {
-          "code": "Full redirect URL or authorization code"
+          "code": "Vollständige Weiterleitungs-URL oder Autorisierungscode"
         }
       },
       "select_gateway": {
-        "title": "Select Bosch CT200",
-        "description": "More than one unconfigured CT200 was found for this account. Select the device you want to add.",
+        "title": "Bosch CT200 auswählen",
+        "description": "Für dieses Konto wurde mehr als ein noch nicht eingerichteter CT200 gefunden. Wähle das Gerät, das du hinzufügen möchtest.",
         "data": {
-          "device_id": "CT200 device"
+          "device_id": "CT200-Gerät"
         }
       }
     },
     "error": {
-      "service_unavailable": "No service available",
-      "no_code": "Please provide the authorization code from the redirect URL",
-      "invalid_code": "Authorization code is invalid or expired. Please try again.",
-      "invalid_device": "Selected device is invalid. Please choose one of the available CT200 devices.",
-      "network_error": "Cannot connect to authentication server. Check your internet connection.",
-      "auth_failed": "Authentication failed. Please try again.",
-      "no_devices": "No Bosch CT200 devices found for this account",
-      "reauth_device_mismatch": "The signed-in Bosch account does not contain the originally configured CT200. Sign in with the same account that owns this device."
+      "service_unavailable": "Dienst nicht verfügbar",
+      "no_code": "Bitte den Autorisierungscode aus der Weiterleitungs-URL angeben",
+      "invalid_code": "Der Autorisierungscode ist ungültig oder abgelaufen. Bitte erneut versuchen.",
+      "invalid_device": "Das gewählte Gerät ist ungültig. Bitte einen der verfügbaren CT200 wählen.",
+      "network_error": "Keine Verbindung zum Anmeldeserver. Internetverbindung prüfen.",
+      "auth_failed": "Anmeldung fehlgeschlagen. Bitte erneut versuchen.",
+      "no_devices": "Für dieses Konto wurde kein Bosch CT200 gefunden",
+      "reauth_device_mismatch": "Das angemeldete Bosch-Konto hat keinen Zugriff auf den eingerichteten CT200. Melde dich mit einem Konto an, das Zugriff auf diesen CT200 hat."
     },
     "abort": {
-      "already_configured": "This Bosch CT200 is already configured",
-      "unknown": "Unknown reason. Check the logs.",
-      "reauth_successful": "Re-authentication was successful.",
-      "reauth_unknown_entry": "Could not find the original Bosch CT200 entry to re-authenticate."
+      "already_configured": "Dieser Bosch CT200 ist bereits eingerichtet",
+      "unknown": "Unbekannter Fehler. Bitte die Logs prüfen.",
+      "reauth_successful": "Die erneute Anmeldung war erfolgreich.",
+      "reauth_unknown_entry": "Der ursprüngliche Bosch-CT200-Eintrag für die erneute Anmeldung wurde nicht gefunden."
     }
   },
   "entity": {

@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import asyncio
-import logging
 from collections.abc import Awaitable, Callable
 from typing import Any
 
@@ -17,7 +16,9 @@ from .const import (
 )
 from .exceptions import PointTTransientError
 
-_LOGGER = logging.getLogger(__name__)
+from .const import get_logger  # noqa: E402
+
+_LOGGER = get_logger(__name__)
 
 BULK_URL = f"{POINTT_API_BASE_URL}/pointt-api/api/v1/bulk"
 

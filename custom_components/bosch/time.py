@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from datetime import time as dt_time
-import logging
 
 from homeassistant.components.time import TimeEntity
 from homeassistant.exceptions import ServiceValidationError
@@ -13,7 +12,9 @@ from .bosch_entity import BoschCoordinatorEntity, BoschEntity, resolve_source_pa
 from .const import COORDINATOR, DOMAIN, GATEWAY, TIME, UUID
 from .scope import in_scope
 
-_LOGGER = logging.getLogger(__name__)
+from .const import get_logger  # noqa: E402
+
+_LOGGER = get_logger(__name__)
 
 MINUTES_PER_DAY = 24 * 60
 

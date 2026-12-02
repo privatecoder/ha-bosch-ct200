@@ -15,8 +15,9 @@ The CT200 / EasyControl path in this repository uses Bosch SingleKey OAuth2 plus
 ### API
 
 - Base URL: `https://pointt-api.bosch-thermotechnology.com`
-- Resource path format:
-  `GET /pointt-api/api/v1/gateways/{deviceId}/resource/{path}`
+- Resource path format: `GET /pointt-api/api/v1/gateways/{deviceId}/resource{path}`,
+  where `{path}` starts with `/` (e.g. `/zones/zn1/temperatureActual`). Only resources
+  the gateway grants access to can be read.
 - Bulk endpoint:
   `POST /pointt-api/api/v1/bulk`
 
@@ -40,15 +41,16 @@ The CT200 / EasyControl path in this repository uses Bosch SingleKey OAuth2 plus
 The CT200 modeled read set is suitable for bulk polling. The repository validates bulk reads for representative paths across:
 
 - zones
-- system sensors
+- system sensors and settings
 - heating circuits
 - DHW circuits
+- heat source (temperatures, burner, modulation, status) and notifications
 
 ### Known Unsupported / Unauthorized Endpoint
 
 - `/zones/zn1/humidity`
 
-This path appears in discovery but returned `403 Forbidden` in direct testing and should not be treated as a modeled sensor.
+This path appears in discovery but returned `403 Forbidden` in direct testing and should not be treated as a modeled sensor. The indoor humidity entity uses a different, accessible source: `/system/sensors/humidity/indoor_h1`.
 
 ## Related Tools
 

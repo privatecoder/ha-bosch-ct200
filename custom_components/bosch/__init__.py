@@ -1,7 +1,6 @@
 """Bosch CT200 integration setup."""
 from __future__ import annotations
 
-import logging
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import MAJOR_VERSION, MINOR_VERSION
@@ -14,6 +13,8 @@ from homeassistant.helpers.typing import ConfigType
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .const import (
+    redact_id,
+    register_redaction,
     ACCESS_TOKEN,
     BINARY_SENSOR,
     CLIMATE,
@@ -40,7 +41,9 @@ from .pointt_rest_client import PointTRestClient
 from .rest_gateway_wrapper import RestGatewayWrapper
 from .services import async_register_services, async_remove_services
 
-_LOGGER = logging.getLogger(__name__)
+from .const import get_logger  # noqa: E402
+
+_LOGGER = get_logger(__name__)
 
 PLATFORMS = [CLIMATE, SENSOR, BINARY_SENSOR, NUMBER, SELECT, SWITCH, TIME]
 
@@ -92,7 +95,7 @@ def _async_repair_missing_uuid(hass: HomeAssistant, entry: ConfigEntry) -> None:
     device_id = entry.data[DEVICE_ID]
     _LOGGER.warning(
         "Config entry for CT200 %s has no gateway UUID; using the gateway ID instead",
-        device_id,
+        redact_id(device_id),
     )
     updates: dict = {"data": {**entry.data, UUID: device_id}}
     if not entry.unique_id:
@@ -106,8 +109,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     uuid = entry.data[UUID]
     device_id = entry.data[DEVICE_ID]
     domain_data = hass.data.setdefault(DOMAIN, {})
+    # Logs never show the full gateway ID or UUID (see const.get_logger).
+    register_redaction(device_id, uuid)
 
-    _LOGGER.info("Setting up Bosch CT200 OAuth2 device %s", device_id)
+    _LOGGER.info("Setting up Bosch CT200 OAuth2 device %s", redact_id(device_id))
 
     async def update_tokens(access_token: str, refresh_token: str) -> None:
         """Persist refreshed OAuth2 tokens."""
@@ -147,7 +152,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     coordinator = DataUpdateCoordinator(
         hass,
         _LOGGER,
-        name=f"bosch_ct200_{device_id}",
+        name=f"bosch_ct200_{redact_id(device_id)}",
         update_method=_async_update_data,
         update_interval=SCAN_INTERVAL,
     )

@@ -1,7 +1,6 @@
 """Support for Bosch CT200 select entities."""
 from __future__ import annotations
 
-import logging
 
 from homeassistant.components.select import SelectEntity
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
@@ -17,7 +16,9 @@ from .const import (
 )
 from .scope import in_scope
 
-_LOGGER = logging.getLogger(__name__)
+from .const import get_logger  # noqa: E402
+
+_LOGGER = get_logger(__name__)
 
 
 def _validate_option(entity: SelectEntity, option: str) -> None:

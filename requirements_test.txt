@@ -1,0 +1,3 @@
+# Test dependencies (the Home Assistant version is set per CI job).
+pytest
+pytest-asyncio

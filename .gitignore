@@ -113,3 +113,6 @@ venv.bak/
 # Local tooling / OS
 .claude/
 .DS_Store
+
+# Private, non-publishable assets
+/local/
