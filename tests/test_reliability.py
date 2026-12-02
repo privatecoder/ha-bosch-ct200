@@ -201,6 +201,88 @@ def _system_sensor(wrapper, coordinator):
     )
 
 
+AWAY_TEMP = "/system/awayMode/temperature"
+PIR = "/gateway/pirSensitivity"
+
+
+def _cache_entities(wrapper, coordinator):
+    """System entities whose value is only kept in a cache refresh."""
+    common = {"coordinator": coordinator, "hass": MagicMock(), "uuid": "uuid-1", "gateway": wrapper}
+    return {
+        OUTDOOR: (_system_sensor(wrapper, coordinator), "native_value"),
+        AWAY_TEMP: (
+            RestSystemNumber(
+                number_type="away_temperature", name_suffix="Away", icon="mdi:x",
+                min_value=0.0, max_value=100.0, step=0.5, unit=None, **common,
+            ),
+            "native_value",
+        ),
+        PIR: (
+            RestSystemSelect(
+                select_type="pir_sensitivity", name_suffix="PIR", icon="mdi:x",
+                options=["low", "medium", "high"], **common,
+            ),
+            "current_option",
+        ),
+    }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("path", "first", "second"),
+    [(OUTDOOR, 12.0, 13.5), (AWAY_TEMP, 15.0, 17.5), (PIR, "high", "medium")],
+)
+async def test_entity_takes_polled_value_when_added(path, first, second):
+    """Entities added after the first refresh show its data, not unknown.
+
+    The add hook registers the coordinator listener, fills the value without
+    writing state (Home Assistant writes the first state), and later updates
+    arrive through the listener.
+    """
+    wrapper, _, state, _ = _make_wrapper({path}, value=first)
+    await wrapper.update()
+    coordinator = _coordinator()
+    entity, attr = _cache_entities(wrapper, coordinator)[path]
+    entity.async_write_ha_state = MagicMock()
+    assert getattr(entity, attr) is None
+
+    await entity.async_added_to_hass()
+    assert getattr(entity, attr) == first
+    assert entity.available is True
+    entity.async_write_ha_state.assert_not_called()
+    coordinator.async_add_listener.assert_called_once()
+
+    state["value"] = second
+    await wrapper.update()
+    listener = coordinator.async_add_listener.call_args.args[0]
+    listener()
+    assert getattr(entity, attr) == second
+    entity.async_write_ha_state.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_entity_without_polled_value_stays_unavailable_when_added():
+    """A partial first poll without the entity's path leaves it unavailable."""
+    wrapper, _, _, _ = _make_wrapper({ZONE_TEMP}, value=12.0)
+    await wrapper.update()
+    for entity, attr in _cache_entities(wrapper, _coordinator()).values():
+        entity.async_write_ha_state = MagicMock()
+        await entity.async_added_to_hass()
+        assert getattr(entity, attr) is None
+        assert entity.available is False
+
+
+@pytest.mark.asyncio
+async def test_entity_skips_cache_after_failed_refresh():
+    """No cache value is taken while the coordinator reports a failure."""
+    wrapper, _, _, _ = _make_wrapper({OUTDOOR}, value=12.0)
+    await wrapper.update()
+    sensor = _system_sensor(wrapper, _coordinator(success=False))
+    sensor.async_write_ha_state = MagicMock()
+    await sensor.async_added_to_hass()
+    assert sensor.native_value is None
+
+
 @pytest.mark.asyncio
 async def test_entity_availability_follows_source_path_freshness():
     """Entities go unavailable when their source path is stale and recover after."""

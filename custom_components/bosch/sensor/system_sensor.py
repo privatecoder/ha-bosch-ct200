@@ -107,12 +107,11 @@ class RestSystemSensor(BoschCoordinatorEntity, BoschEntity, SensorEntity):
         """Return the state of the sensor."""
         return self._value
 
-    def _handle_coordinator_update(self):
-        """Handle updated data from the coordinator."""
+    def _refresh_from_cache(self) -> None:
+        """Take the value from the resource cache."""
         data = self._gateway_wrapper.get_cached_resource(self._api_path)
         if data and "value" in data:
             try:
                 self._value = float(data["value"])
             except (ValueError, TypeError):
                 self._value = None
-        self.async_write_ha_state()
