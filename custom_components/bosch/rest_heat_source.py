@@ -9,24 +9,12 @@ if TYPE_CHECKING:
     from .pointt_rest_client import PointTRestClient
 
 from .const import get_logger  # noqa: E402
+from .status_codes import STATUS_CODES, describe  # noqa: E402
 
 _LOGGER = get_logger(__name__)
 
-# Bosch Condens 6000 W, 6 721 836 887, p. 53 (operating/status codes).
-STATUS_CODE_DESCRIPTIONS: dict[int, str] = {
-    200: "Heating active",
-    201: "DHW active",
-    202: "Anti-cycle (heating)",
-    203: "Standby",
-    204: "Standby, boiler temperature above setpoint",
-    208: "Flue gas test mode",
-    227: "No ionisation after ignition",
-    229: "Loss of ionisation during operation",
-    270: "Ignition mode",
-    283: "Burner start",
-    305: "Anti-cycle after DHW",
-    308: "Pump running",
-}
+# English descriptions of all known cause codes (see status_codes.py).
+STATUS_CODE_DESCRIPTIONS: dict[int, str] = {code: entry.en for code, entry in STATUS_CODES.items()}
 
 BURNER_MODES = ["off", "ch", "dhw", "unknown"]
 MAX_NOTIFICATIONS_ATTRIBUTE = 10
@@ -238,9 +226,18 @@ class RestHeatSource:
 
     @property
     def status_description(self) -> str | None:
-        """Return the manual's description for the status code, if known."""
+        """Return the English description for the status code, if known."""
+        return describe(self.status_code)
+
+    def status_attributes(self, language: str | None) -> dict:
+        """Description (German or English), display code and category."""
         code = self.status_code
-        return None if code is None else STATUS_CODE_DESCRIPTIONS.get(code)
+        entry = STATUS_CODES.get(code) if code is not None else None
+        return {
+            "description": describe(code, language),
+            "display_code": entry.display if entry else None,
+            "category": entry.category if entry else None,
+        }
 
     @property
     def display_code(self) -> str | None:

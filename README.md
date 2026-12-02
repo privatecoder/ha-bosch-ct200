@@ -182,6 +182,16 @@ texts fall back to English.
 
 ## Troubleshooting and support
 
+- **Boiler status:** the heat source's status code sensor explains every cause code of
+  the Bosch Condens 6000 W manual in its attributes: `description` (German or English,
+  following the Home Assistant language), `display_code` as listed in the manual for
+  that cause code (e.g. `CE`, `EA`; empty where the manual lists none or is ambiguous,
+  as for 213 and 237) and `category`. The category is a static classification from the
+  manual, not the boiler's current state: `operation` (normal state or sequence),
+  `locking` (lock-out fault table; 224, 227, 240 and 241 are also in the blocking
+  table), `blocking` (blocking table only) and `warning` (remaining conditions listed in neither fault table). What the
+  boiler actually shows is in the display code sensor; follow the boiler's display and
+  the manual for what to do. Other boiler models may use codes differently.
 - **Diagnostics:** *Settings → Devices & services → Bosch CT200 → Download diagnostics*.
   Tokens and identifiers are redacted; prefer it over logs. Log messages of the
   integration show only the last three characters of the gateway ID and UUID; Home
