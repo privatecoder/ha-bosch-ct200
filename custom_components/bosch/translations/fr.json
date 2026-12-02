@@ -57,5 +57,12 @@
     "heat_source": {
       "name": "Générateur de chaleur"
     }
+  },
+  "entity": {
+    "climate": {
+      "zone": {
+        "name": "Thermostat"
+      }
+    }
   }
 }

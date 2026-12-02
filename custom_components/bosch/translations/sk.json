@@ -57,5 +57,12 @@
     "heat_source": {
       "name": "Zdroj tepla"
     }
+  },
+  "entity": {
+    "climate": {
+      "zone": {
+        "name": "Termostat"
+      }
+    }
   }
 }

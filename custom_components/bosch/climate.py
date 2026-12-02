@@ -69,8 +69,8 @@ class RestBoschThermostat(BoschCoordinatorEntity, ClimateEntity):
         # temperature is fresh (other zone paths may lag behind).
         self._source_path = resolve_source_path(bosch_object, "current_temp")
         self._target_source_path = resolve_source_path(bosch_object, "target_temperature")
-        # Main feature of its device: the entity is named after the device.
-        self._attr_name = None
+        # Short translated name ("Thermostat"); the device name prefixes it.
+        self._attr_translation_key = "zone"
         # Initialise state from the bosch_object so the entity is ready before
         # the first coordinator refresh.
         self._temperature_unit = UnitOfTemperature.CELSIUS

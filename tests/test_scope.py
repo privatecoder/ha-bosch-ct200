@@ -56,9 +56,10 @@ def _gateway():
     return gateway
 
 
-async def _all_entities(options):
+async def _all_entities(options, scope_options=None):
     """Unique IDs created by the platforms that depend on the scope."""
     gateway = _gateway()
+    gateway.scope_options = scope_options
     hass = MagicMock()
     hass.data = {DOMAIN: {U: {COORDINATOR: MagicMock(), GATEWAY: gateway}}}
     entry = SimpleNamespace(data={"uuid": U}, options=options, entry_id="entry-1")
@@ -198,6 +199,25 @@ async def test_entry_listener_reloads_only_on_option_change():
 # ---------------------------------------------------------------------------
 # Options flow
 # ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_platforms_follow_the_options_the_setup_applied():
+    """Options saved during a setup do not split one setup's entity scope.
+
+    The setup's snapshot (also used for polling) wins over newer entry
+    options; the newer ones arrive with the follow-up reload.
+    """
+    chip = f"{U}_system_indoor_chip_temperature"
+    all_groups = {"preset": "all"}
+    no_diagnostics = {"preset": "custom", "groups": [g for g in ALL_GROUPS if g != "diagnostics"]}
+
+    created, _ = await _all_entities(no_diagnostics, scope_options=all_groups)
+    assert chip in created
+    created, _ = await _all_entities(all_groups, scope_options=no_diagnostics)
+    assert chip not in created
+    created, _ = await _all_entities(no_diagnostics)  # no snapshot: entry options
+    assert chip not in created
 
 
 def _flow(hass, options):
