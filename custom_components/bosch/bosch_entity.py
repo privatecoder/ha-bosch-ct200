@@ -110,7 +110,7 @@ class BoschHeatSourceEntity(BoschCoordinatorEntity):
             for path in (heat_source.source_path(source) for source in description.extra_sources)
             if path
         )
-        self._attr_device_info = heat_source_device_info(uuid, heat_source.id)
+        self._attr_device_info = heat_source_device_info(uuid, heat_source.id, gateway)
 
     @property
     def available(self) -> bool:

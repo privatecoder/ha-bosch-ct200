@@ -32,6 +32,19 @@ SERVICE_PUT_FLOAT_SCHEMA = SERVICE_GET_SCHEMA.extend(
 )
 
 
+def _device_config_entry_ids(device) -> set[str]:
+    """Config entries of a device across Home Assistant versions.
+
+    HA 2026.11 gives each device a single `config_entry_id` (the
+    `config_entries` set is deprecated, removed in 2027.10). Composite device
+    IDs from before that migration, and older HA versions, still use the set.
+    """
+    entry_id = getattr(device, "config_entry_id", None)
+    if isinstance(entry_id, str) and not getattr(device, "is_composite_device", False):
+        return {entry_id}
+    return set(device.config_entries)
+
+
 def _resolve_entry_contexts(
     hass: HomeAssistant, device_ids: list[str], *, strict: bool = False
 ) -> list[dict]:
@@ -55,7 +68,7 @@ def _resolve_entry_contexts(
             continue
 
         target_resolved = False
-        for config_entry_id in device.config_entries:
+        for config_entry_id in sorted(_device_config_entry_ids(device)):
             config_entry = hass.config_entries.async_get_entry(config_entry_id)
             if config_entry is None or config_entry.domain != DOMAIN:
                 continue

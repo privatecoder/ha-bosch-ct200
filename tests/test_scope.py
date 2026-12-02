@@ -144,9 +144,13 @@ def test_excluded_paths_spare_shared_and_core_paths():
 @pytest_asyncio.fixture
 async def registry_hass(tmp_path):
     hass = HomeAssistant(str(tmp_path))
-    for module in (fr, ar, lr, cr, dr, er):
-        await module.async_load(hass)
     hass.config_entries = MagicMock()
+    # HA 2026.11+: the entity registry waits for the config entries.
+    hass.config_entries.async_wait_initialized = AsyncMock()
+    for module in (fr, ar, lr, cr, dr, er):
+        if hasattr(module, "async_setup"):  # device registry, HA 2026.11+
+            module.async_setup(hass)
+        await module.async_load(hass)
     yield hass
     await hass.async_stop(force=True)
 

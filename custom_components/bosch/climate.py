@@ -15,6 +15,9 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity import DeviceInfo
 
 from .bosch_entity import BoschCoordinatorEntity, resolve_source_path
+
+# Climate temperatures are native_* properties since Home Assistant 2026.11.
+NATIVE_TEMPERATURES = hasattr(ClimateEntity, "native_current_temperature")
 from .devices import device_info_for
 from .const import (
     CLIMATE,
@@ -93,18 +96,15 @@ class RestBoschThermostat(BoschCoordinatorEntity, ClimateEntity):
     # Temperature / unit properties
     # ------------------------------------------------------------------
 
-    @property
-    def temperature_unit(self):
+    def _unit(self):
         """Return the unit of measurement."""
         return self._temperature_unit
 
-    @property
-    def current_temperature(self):
+    def _current(self):
         """Return the current temperature."""
         return self._current_temperature
 
-    @property
-    def target_temperature(self):
+    def _target(self):
         """Return the temperature we try to reach.
 
         Unknown while the effective setpoint path is stale, so an old value is
@@ -115,6 +115,17 @@ class RestBoschThermostat(BoschCoordinatorEntity, ClimateEntity):
             if callable(is_path_fresh) and not is_path_fresh(self._target_source_path):
                 return None
         return self._target_temperature
+
+    # Home Assistant 2026.11 renamed these to native_* (old names stop working
+    # in 2027.11); older versions only know the old names.
+    if NATIVE_TEMPERATURES:
+        native_temperature_unit = property(_unit)
+        native_current_temperature = property(_current)
+        native_target_temperature = property(_target)
+    else:
+        temperature_unit = property(_unit)
+        current_temperature = property(_current)
+        target_temperature = property(_target)
 
     @property
     def precision(self) -> float:

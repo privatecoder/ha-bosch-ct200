@@ -599,6 +599,24 @@ async def test_reauth_step_shows_form_initially():
         assert handler._reauth_entry_id == "entry-1"
 
 
+def _reauth_hass(entry):
+    """hass double for a successful reauth: update data, schedule a reload."""
+    entry.entry_id = "entry-1"
+
+    def _update(target, *, data):
+        changed = dict(target.data) != dict(data)
+        target.data = data
+        return changed
+
+    return SimpleNamespace(
+        config_entries=SimpleNamespace(
+            async_get_entry=lambda entry_id: entry,
+            async_update_entry=MagicMock(side_effect=_update),
+            async_schedule_reload=MagicMock(),
+        )
+    )
+
+
 @pytest.mark.asyncio
 async def test_reauth_step_updates_entry_on_successful_token_exchange():
     """A successful reauth must persist new tokens and abort with reauth_successful."""
@@ -612,9 +630,7 @@ async def test_reauth_step_updates_entry_on_successful_token_exchange():
                 "refresh_token": "old-refresh",
             }
         )
-        handler.hass = SimpleNamespace(
-            config_entries=SimpleNamespace(async_get_entry=lambda entry_id: entry)
-        )
+        handler.hass = _reauth_hass(entry)
         handler.context = {"entry_id": "entry-1"}
         handler._code_verifier = "test-verifier"
 
@@ -636,6 +652,8 @@ async def test_reauth_step_updates_entry_on_successful_token_exchange():
         assert entry.data["access_token"] == "new-access"
         assert entry.data["refresh_token"] == "new-refresh"
         assert entry.data["device_id"] == "123456789"
+        # Reloaded exactly once (no update-listener reload, no HA helper).
+        handler.hass.config_entries.async_schedule_reload.assert_called_once_with("entry-1")
 
 
 @pytest.mark.asyncio
@@ -651,9 +669,7 @@ async def test_reauth_step_rejects_when_new_account_does_not_own_device():
                 "refresh_token": "old-refresh",
             }
         )
-        handler.hass = SimpleNamespace(
-            config_entries=SimpleNamespace(async_get_entry=lambda entry_id: entry)
-        )
+        handler.hass = _reauth_hass(entry)
         handler.context = {"entry_id": "entry-1"}
         handler._code_verifier = "test-verifier"
 
@@ -951,10 +967,6 @@ def _load_bosch_config_flow_runtime_module():
 
         def async_abort(self, *, reason):
             return {"type": "abort", "reason": reason}
-
-        def async_update_reload_and_abort(self, entry, *, data, reason):
-            entry.data = data
-            return {"type": "abort", "reason": reason, "data": data}
 
         async def async_set_unique_id(self, unique_id):
             self.unique_id = unique_id
@@ -1369,9 +1381,7 @@ async def test_reauth_stores_tokens_rotated_during_ownership_check():
             data={"device_id": "123456789", "uuid": "uuid-ct200",
                   "access_token": "old-access", "refresh_token": "old-refresh"}
         )
-        handler.hass = SimpleNamespace(
-            config_entries=SimpleNamespace(async_get_entry=lambda entry_id: entry)
-        )
+        handler.hass = _reauth_hass(entry)
         handler.context = {"entry_id": "entry-1"}
         handler._code_verifier = "test-verifier"
 

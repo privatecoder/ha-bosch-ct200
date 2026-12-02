@@ -53,6 +53,26 @@ def root_device_info(uuid: str, gateway) -> DeviceInfo:
     )
 
 
+# Home Assistant 2026.11 deprecates `via_device` (identifier) in favour of
+# `via_device_id` (device registry ID); older versions only know `via_device`.
+SUPPORTS_VIA_DEVICE_ID = "via_device_id" in getattr(DeviceInfo, "__optional_keys__", ())
+
+
+def _via_root(uuid: str, gateway) -> dict:
+    """Link to the root device, by registry ID where Home Assistant supports it.
+
+    The setup registers the root device and stores its ID before the
+    platforms start; without it (no setup) the optional link is left out
+    rather than using the deprecated identifier.
+    """
+    if not SUPPORTS_VIA_DEVICE_ID:
+        return {"via_device": root_identifier(uuid)}
+    root_device_id = getattr(gateway, "root_device_id", None)
+    if isinstance(root_device_id, str):
+        return {"via_device_id": root_device_id}
+    return {}
+
+
 def _child(uuid: str, gateway, object_id: str, kind: str, placeholders: dict) -> DeviceInfo:
     return DeviceInfo(
         identifiers={child_identifier(uuid, object_id)},
@@ -60,7 +80,7 @@ def _child(uuid: str, gateway, object_id: str, kind: str, placeholders: dict) ->
         model=getattr(gateway, "device_type", None) or "CT200",
         translation_key=kind,
         translation_placeholders=placeholders,
-        via_device=root_identifier(uuid),
+        **_via_root(uuid, gateway),
     )
 
 
@@ -77,13 +97,13 @@ def dhw_device_info(uuid: str, gateway, dhw) -> DeviceInfo:
     return _child(uuid, gateway, dhw.id, KIND_DHW, {"number": _number(dhw.id)})
 
 
-def heat_source_device_info(uuid: str, heat_source_id: str) -> DeviceInfo:
+def heat_source_device_info(uuid: str, heat_source_id: str, gateway=None) -> DeviceInfo:
     return DeviceInfo(
         identifiers={child_identifier(uuid, heat_source_id)},
         manufacturer="Bosch",
         model="Heat source",
         translation_key=KIND_HEAT_SOURCE,
-        via_device=root_identifier(uuid),
+        **_via_root(uuid, gateway),
     )
 
 
