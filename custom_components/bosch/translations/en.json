@@ -99,6 +99,11 @@
       "maintenance_request": {
         "name": "Maintenance request"
       }
+    },
+    "climate": {
+      "zone": {
+        "name": "Thermostat"
+      }
     }
   },
   "options": {

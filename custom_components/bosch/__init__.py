@@ -151,8 +151,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         update_method=_async_update_data,
         update_interval=SCAN_INTERVAL,
     )
-    # Do not poll paths that only unselected feature groups use.
-    gateway.exclude_paths(excluded_paths(dict(entry.options), gateway))
+    # Do not poll paths that only unselected feature groups use. This options
+    # snapshot is what the setup applies (see the check after the listener).
+    applied_options = dict(entry.options)
+    gateway.scope_options = applied_options  # entity filter of the platforms
+    gateway.exclude_paths(excluded_paths(applied_options, gateway))
     await coordinator.async_config_entry_first_refresh()
 
     domain_data[uuid] = {
@@ -169,9 +172,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     # Entity scope (options): drop entities of unselected feature groups and
     # reload when the options change.
-    _async_remove_out_of_scope_entities(hass, entry)
-    domain_data[uuid][OPTIONS_APPLIED] = dict(entry.options)
+    # Options changed meanwhile: leave the registry to the reload below.
+    if dict(entry.options) == applied_options:
+        _async_remove_out_of_scope_entities(hass, entry, applied_options)
+    domain_data[uuid][OPTIONS_APPLIED] = applied_options
     entry.async_on_unload(entry.add_update_listener(_async_entry_updated))
+    # Options saved while this setup ran reached no listener yet: reload once
+    # so that polling and entities follow them.
+    if dict(entry.options) != applied_options:
+        hass.config_entries.async_schedule_reload(entry.entry_id)
     async_register_services(hass, entry)
     # Energy history -> HA long-term statistics: background task now and
     # every 6 h; never part of (or blocking) the coordinator poll.
@@ -187,7 +196,9 @@ OPTIONS_APPLIED = "options_applied"
 RESTORE_MIN_VERSION = (2025, 7)
 
 
-def _async_remove_out_of_scope_entities(hass: HomeAssistant, entry: ConfigEntry) -> None:
+def _async_remove_out_of_scope_entities(
+    hass: HomeAssistant, entry: ConfigEntry, options: dict | None = None
+) -> None:
     """Remove registry entries of feature groups that are not selected.
 
     Home Assistant keeps them as deleted entries and restores entity ID and
@@ -202,7 +213,8 @@ def _async_remove_out_of_scope_entities(hass: HomeAssistant, entry: ConfigEntry)
         )
         return
     uuid = entry.data[UUID]
-    options = dict(entry.options)
+    if options is None:
+        options = dict(entry.options)
     registry = er.async_get(hass)
     for registry_entry in er.async_entries_for_config_entry(registry, entry.entry_id):
         if is_unique_id_excluded(uuid, registry_entry.unique_id, options):

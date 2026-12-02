@@ -1588,10 +1588,76 @@ async def test_setup_entry_starts_energy_import_after_platforms():
     assert order == ["platforms", "energy"]
     # System profile is applied after the platforms registered their entities,
     # and re-applied (no reload) when the options change.
-    module._async_remove_out_of_scope_entities.assert_called_once_with(hass, entry)
+    module._async_remove_out_of_scope_entities.assert_called_once_with(hass, entry, {})
     entry.add_update_listener.assert_called_once_with(module._async_entry_updated)
     assert hass.data["bosch"]["uuid-real"]["energy"] == "importer"
     assert "binary_sensor" in module.PLATFORMS
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("scenario", ["unchanged", "changed", "changed_and_reverted"])
+async def test_setup_reloads_once_for_options_saved_during_setup(scenario):
+    """Options saved while the setup runs reach no listener: reload once.
+
+    The applied options are the snapshot the poll filter used, so a later
+    listener call also sees the difference.
+    """
+    module = _load_bosch_init_runtime_module()
+    module._async_remove_out_of_scope_entities = MagicMock()
+    entry = SimpleNamespace(
+        entry_id="entry-1",
+        options={"preset": "combi_external_rooms"},
+        add_update_listener=MagicMock(),
+        async_on_unload=MagicMock(),
+        unique_id="uuid-real",
+        data={"device_id": "123456789", "uuid": "uuid-real", "access_token": "a", "refresh_token": "r"},
+    )
+
+    original = dict(entry.options)
+    gateway = SimpleNamespace(initialize=AsyncMock(return_value=True), device_name=None, firmware=None, device_type="CT200", exclude_paths=MagicMock())
+    seen_by_platforms = []
+
+    async def _first_refresh():
+        if scenario != "unchanged":  # user saves new options during the poll
+            entry.options = {"preset": "all"}
+
+    async def _forward(*_args):
+        seen_by_platforms.append(gateway.scope_options)
+        if scenario == "changed_and_reverted":  # ... and reverts them
+            entry.options = dict(original)
+
+    hass = SimpleNamespace(
+        data={},
+        config_entries=SimpleNamespace(
+            async_update_entry=MagicMock(),
+            async_forward_entry_setups=AsyncMock(side_effect=_forward),
+            async_schedule_reload=MagicMock(),
+        ),
+    )
+    module.RestGatewayWrapper = MagicMock(return_value=gateway)
+    module.DataUpdateCoordinator = MagicMock(
+        return_value=SimpleNamespace(async_config_entry_first_refresh=AsyncMock(side_effect=_first_refresh))
+    )
+    module.async_register_services = MagicMock()
+    module.dr = SimpleNamespace(async_get=MagicMock())
+    module.PointTRestClient = MagicMock(return_value=object())
+    module.async_setup_energy_import = MagicMock(return_value="importer")
+    module.excluded_paths = MagicMock(return_value=set())
+
+    assert await module.async_setup_entry(hass, entry) is True
+
+    # Poll filter, platform filter and applied options use one snapshot.
+    assert module.excluded_paths.call_args.args[0] == original
+    assert seen_by_platforms == [original]
+    assert hass.data["bosch"]["uuid-real"][module.OPTIONS_APPLIED] == original
+    remove = module._async_remove_out_of_scope_entities
+    reload = hass.config_entries.async_schedule_reload
+    if scenario == "changed":
+        remove.assert_not_called()  # left to the reload
+        reload.assert_called_once_with("entry-1")
+    else:
+        remove.assert_called_once_with(hass, entry, original)
+        reload.assert_not_called()
 
 
 def test_manifest_does_not_require_recorder():

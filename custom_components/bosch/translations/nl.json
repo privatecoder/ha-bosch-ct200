@@ -57,5 +57,12 @@
     "heat_source": {
       "name": "Warmteopwekker"
     }
+  },
+  "entity": {
+    "climate": {
+      "zone": {
+        "name": "Thermostaat"
+      }
+    }
   }
 }

@@ -206,10 +206,15 @@ def excluded_paths(options: dict | None, gateway) -> set[str]:
 
 
 def in_scope(config_entry, gateway, entities: list) -> list:
-    """Drop entities of feature groups that are not selected."""
-    excluded = excluded_unique_ids(
-        config_entry.data["uuid"], dict(config_entry.options), gateway
-    )
+    """Drop entities of feature groups that are not selected.
+
+    Uses the options the running setup applied (also for polling), so all
+    platforms of one setup agree even if the options change meanwhile.
+    """
+    options = getattr(gateway, "scope_options", None)
+    if not isinstance(options, dict):
+        options = dict(config_entry.options)
+    excluded = excluded_unique_ids(config_entry.data["uuid"], options, gateway)
     return [entity for entity in entities if entity.unique_id not in excluded]
 
 

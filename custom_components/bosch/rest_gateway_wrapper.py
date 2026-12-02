@@ -260,6 +260,8 @@ class RestGatewayWrapper:
         # setpoints (climate, numbers, custom PUT service).
         self._zone_locks: dict[str, asyncio.Lock] = {}
         self._bulk_blacklist: set[str] = set(self.BULK_BLACKLIST)
+        # Options applied by the running setup (entity scope), see __init__.
+        self.scope_options: dict | None = None
         # Monotonic time of the last *validly received* payload per path.
         # Optimistic writes never touch this.
         self._last_valid: dict[str, float] = {}

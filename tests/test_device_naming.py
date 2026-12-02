@@ -88,14 +88,15 @@ def test_zone_hc_dhw_devices_use_pairs_and_translations():
     assert zone_sensor.name == "Valve Position"
 
 
-def test_climate_is_named_after_its_zone_device():
+def test_climate_has_short_translated_name():
     zone = _zone()
     entity = RestBoschThermostat(
         coordinator=MagicMock(), hass=MagicMock(), uuid=U, bosch_object=zone,
         gateway=_make_gateway(),
     )
 
-    assert entity.name is None
+    # "<zone device> Thermostat"; the device name is prefixed by HA.
+    assert entity.translation_key == "zone"
     assert entity.unique_id == f"{U}zn1"
     assert entity.device_info["identifiers"] == {(DOMAIN, f"{U}_zn1")}
 
@@ -146,3 +147,16 @@ async def test_only_stale_empty_devices_can_be_removed(monkeypatch):
     assert not await integration.async_remove_config_entry_device(
         SimpleNamespace(data={}), entry, device((DOMAIN, U))
     )
+
+
+def test_climate_name_is_translated_in_every_language():
+    import json
+    from pathlib import Path
+
+    base = Path(__file__).parents[1] / "custom_components" / "bosch"
+    translations = sorted((base / "translations").glob("*.json"))
+    assert {"de", "en", "fr", "it", "nl", "pl", "sk"} <= {p.stem for p in translations}
+    files = [base / "strings.json", *translations]
+    for path in files:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        assert data["entity"]["climate"]["zone"]["name"], path.name
