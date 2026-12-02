@@ -351,6 +351,8 @@ def test_status_code_examples():
     from custom_components.bosch.status_codes import STATUS_CODES
 
     assert STATUS_CODES[204].category == "operation"
+    assert STATUS_CODES[202].de == "Taktsperre aktiv"
+    assert STATUS_CODES[305].de == "Taktsperre aktiv (Warmwasser)"
     assert STATUS_CODES[308].en == "Pump running with air"  # was "Pump running" before v0.5.5
     assert STATUS_CODES[207].display == "CE"
     assert STATUS_CODES[227].category == "locking" and STATUS_CODES[227].display == "EA"
