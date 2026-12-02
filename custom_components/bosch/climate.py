@@ -1,7 +1,6 @@
 """Support for Bosch Thermostat Climate."""
 from __future__ import annotations
 
-import logging
 
 from homeassistant.components.climate import ClimateEntity
 from homeassistant.components.climate.const import (
@@ -29,7 +28,9 @@ from .const import (
     UUID,
 )
 
-_LOGGER = logging.getLogger(__name__)
+from .const import get_logger  # noqa: E402
+
+_LOGGER = get_logger(__name__)
 
 
 async def async_setup_entry(hass, config_entry, async_add_entities):

@@ -1,43 +1,68 @@
 # ha-bosch-ct200
 
-Standalone Home Assistant custom integration for the Bosch CT200 / EasyControl thermostat.
+Home Assistant custom integration for the Bosch CT200 / EasyControl thermostat, using
+Bosch SingleKey ID sign-in and the Bosch PointT cloud API.
 
 Repository: `https://github.com/privatecoder/ha-bosch-ct200`
 
 ## Scope
 
-This repository state is focused on:
-
-- Bosch CT200 / EasyControl
-- Bosch SingleKey OAuth2 authentication
-- PointT REST API
-
-The integration is modeled-only and uses a coordinator-based, bulk-first refresh path.
+- One Home Assistant entry per CT200; all data comes from the Bosch cloud (no local API).
+- The integration models one zone (`zn1`), one heating circuit (`hc1`), one hot water
+  circuit (`dhw1`) and one heat source (`hs1`). Values depend on what the gateway
+  provides; resources it does not provide stay unavailable.
+- Values are polled in bulk requests: live values and most system settings every minute,
+  four groups of rarely changing settings every 15 minutes.
 
 ## Requirements
 
-- Home Assistant 2025.7+ (as declared in `hacs.json`; needed to restore entity IDs and
-  settings when a feature group is selected again)
-- Python 3.12+
-- A Bosch account that can access the CT200 through SingleKey ID / PointT
+- Home Assistant 2025.7 or newer.
+- A Bosch account (SingleKey ID) with access to the CT200.
+- A desktop browser for the one-time sign-in (developer tools are needed, see below).
 
 ## Installation
 
-Install as a custom component in Home Assistant, for example via HACS or by copying `custom_components/bosch` into your Home Assistant config directory.
+- **HACS:** add this repository as a custom repository of type *Integration* (if it is
+  not listed), then download *Bosch CT200*.
+- **Manual:** copy the folder so that `<config>/custom_components/bosch/manifest.json`
+  exists.
+
+Restart Home Assistant, then add the integration under *Settings → Devices & services →
+Add integration → Bosch CT200*.
+
+## Sign-in
+
+Bosch only redirects the sign-in to the EasyControl app, so the authorization code has
+to be copied from the browser:
+
+1. Keep the Home Assistant dialog open. Open a new browser tab for the Bosch sign-in, open
+   the developer tools there (F12), switch to their *Network* panel and enable
+   *Preserve log*.
+2. Copy the authorization link from the Home Assistant dialog into that tab and sign in
+   with your Bosch ID.
+3. The page may stay blank or on a redirection page afterwards; this is expected.
+4. In the *Network* panel, find the request starting with
+   `com.bosch.tt.dashtt.pointt://app/login?code=...` and copy its full URL.
+5. Paste it into the same Home Assistant dialog. Paste it nowhere else: it grants access
+   to your account.
+
+If the account has several CT200 that are not set up yet, you choose one; a single one is
+added directly; without any, the dialog reports that no CT200 was found.
+
+**Re-authentication:** if Bosch rejects the stored token (for example after signing in
+again elsewhere with the same account, a password change or token expiry), Home
+Assistant shows a re-authentication prompt for the existing entry. Repeat the sign-in
+with an account that has access to the same CT200. The entry is reloaded once; regular
+token renewal runs in the background without a reload.
 
 ## Configuration
-
-1. Add the Bosch integration in Home Assistant.
-2. Follow the manual browser authorization flow.
-3. Paste the redirect URL or extracted authorization code into the config flow.
-4. The integration will exchange the code and discover your CT200 gateway(s). If your account has multiple CT200 devices, you'll be asked to select one.
 
 ### Entities (options)
 
 Open the integration and choose **Configure** to decide which optional entities are
 created. Pick a preset, adjust the feature groups and confirm; the confirmation lists
-the entities that will be removed. Saving reloads the integration; nothing is written
-to the CT200.
+the entities that will be removed. Changing the selection reloads the integration;
+nothing is written to the CT200.
 
 | Preset | Feature groups |
 |---|---|
@@ -58,101 +83,122 @@ to the CT200.
 | Control unit settings | Child lock, notification light, PIR sensitivity, splash screen, temperature offset |
 | Diagnostics | Chip and PCB temperature |
 
-Core entities (zone climate and temperatures, manual setpoint, heating curve, supply
-limits and setpoint, DHW mode, state and temperature, boiler data, outdoor and indoor
-temperature and humidity) are always created.
+Core entities do not depend on the selection: zone thermostat and temperatures, manual
+setpoint, heating curve, supply limits and setpoint, DHW mode, state and temperature,
+boiler data, outdoor and indoor temperature and humidity.
 
-- Entities of unselected groups are not created and their values are not polled.
-- Their registry entries are removed; history stays in the recorder. Selecting the group
-  again brings them back with the same entity ID and your settings (name, area, labels,
-  visibility), provided that entity ID has not been taken by another entity meanwhile.
-- The confirmation lists the entities that will be removed, also while the integration
-  is not loaded.
-- The first page shows the DHW type the CT200 reports (`instant` = combi boiler).
+- Entities of unselected groups are not created and their values are not polled
+  (resources shared with a selected group are still polled).
+- Their registry entries are removed; their history stays in the recorder under its
+  normal retention. Selecting the group again in the same entry brings them back with
+  the same entity ID and your settings (name, area, labels, visibility), provided that
+  entity ID has not been taken by another entity meanwhile.
+- The first page shows the DHW type the CT200 reports (`instant` = combi boiler) as a
+  hint; the choice is yours.
 
 ### Devices
 
 | Device | Contents |
 |---|---|
 | EasyControl CT200 | Control unit: display, child lock, away mode, window detection settings, indoor and outdoor temperature |
-| Zone *name* | Room climate entity, manual setpoint, clock program and override |
+| Zone *name* | Thermostat (climate entity), manual setpoint, clock program and override |
 | Heating circuit *n* | Heating curve, supply limits and setpoint, boost, night and summer/winter switching |
 | Hot water *n* | DHW mode, temperature and settings |
 | Heat source | Boiler temperatures, burner, modulation, starts, errors |
 
 Device names are translated (e.g. German: *Bedienteil EasyControl CT200*, *Heizzone …*,
-*Heizkreis 1*, *Warmwasser 1*, *Wärmeerzeuger*). Names you set yourself are kept.
+*Heizkreis 1*, *Warmwasser 1*, *Wärmeerzeuger*). Entity names are short and prefixed by
+the device name, e.g. *Heizzone Wohnzimmer Thermostat*. Names you set yourself are kept.
+
+### Thermostat
+
+- **Heat** (manual) writes the manual setpoint; **Auto** (clock program) writes the clock
+  override setpoint; in **Off** a setpoint change is rejected. Unless the call sets a
+  mode, the mode is read from Bosch right before the write; `climate.set_temperature`
+  with `hvac_mode` switches the mode first.
+- Setpoints use 0.5 °C steps (0.9 °F); other values are rejected before anything is sent.
 
 ### Values that depend on the operating mode
 
 Some values only mean something in a certain mode. They are never removed for that;
 instead, based on the freshly polled mode:
 
-- **Shown as unknown** while not applicable (instead of placeholders like 0 °C or 0 min):
-  next setpoint, time to next setpoint and optimum start while the zone is in manual mode
-  or off; the clock override setpoint outside automatic mode; the remaining boost time
-  while boost is off.
+- **Derived values are shown as unknown** while not applicable (instead of placeholders
+  like 0 °C or 0 min): next setpoint, time to next setpoint and optimum start while the
+  zone is in manual mode or off; the clock override setpoint outside automatic mode; the
+  remaining boost time while boost is off.
 - **Settings keep their value** and get the attributes `applies` and `inactive_reason`.
   They do not apply: the manual setpoint outside manual mode; clock program and heat-up
   rate outside automatic mode; the night threshold while the night switch is off; the
   summer/winter threshold while that switch is off; window detection duration and
   temperature while window detection is off.
-- A clock override setpoint of 0 °C is shown as unknown (display rule: the CT200 reports
-  0 when no override is set).
+- A clock override setpoint of 0 °C is shown as unknown (the CT200 reports 0 when no
+  override is set).
 
 If the mode is unknown, stale or reports a value the integration does not know, the
 values are shown unchanged without these attributes.
 
-## Upgrade notes
+### Availability
 
-### v0.5.0
+Entities become unavailable when their value is older than 10 minutes (values of the
+four slow groups: 30 minutes). A poll that returns no valid value at all fails, and all
+entities become unavailable until the next successful poll.
 
-- **Entities (options)** replace the v0.4.0 system profile: instead of hiding entities,
-  unselected feature groups are not created at all (see *Configuration*). After the
-  upgrade all groups are selected until you choose a preset.
-- **Device layout.** One root device *EasyControl CT200* (the former *Bosch CT200* hub
-  and *Thermostat* device) with the sub-devices zone, heating circuit, hot water and heat
-  source, all with translated names. Root, zone, heating circuit and hot water get new
-  device identifiers (the heat source keeps its device). Entities move to the new devices
-  automatically; entity IDs and history are kept. The old devices stay empty and can be
-  deleted under *Settings → Devices* (only once no entity of the integration is left on
-  them). There is no automatic migration: areas or names you set on the old devices, and
-  automations that target them by device, have to be moved to the new devices.
-- **Recommended order:** upgrade and keep all groups selected (default) → move areas,
-  names and device-based automations to the new devices and delete the old ones → show
-  entities hidden by the v0.4.0 profile again (*hidden by integration*) → choose a preset.
-- **Entity names** are short and prefixed by the device name (e.g. *Heizkreis 1 Heating
-  Curve Min*); only displayed names change. The zone climate entity is named after its
-  zone device.
-- **Mode-dependent values** show *unknown* when they do not apply (see *Configuration*).
-- The open window detection switch now reads and writes the CT200's `on`/`off` values.
-- Upgrading from a version before v0.3.2 leaves the former thermal disinfection number
-  entity behind; delete it under *Settings → Entities*.
+## Gas energy statistics
 
-### v0.4.0
+With the recorder enabled, the integration imports the CT200 energy history as
+long-term statistics: completed local calendar days are backfilled from the history the
+CT200 provides, then updated every 6 hours. There are no `sensor.*` entities for this.
 
-- System profile options that hid entities (replaced by *Entities* in v0.5.0).
+| Statistic | Unit |
+|---|---|
+| Gas heating (CT200) | kWh per day |
+| Gas hot water (CT200) | kWh per day |
+| Outdoor temperature daily (CT200) | °C (daily mean) |
 
-### v0.3.2
+Add the two gas statistics in the Energy dashboard as gas sources. If they are missing,
+check `recorder_available`, `last_success`, `last_imported_day` and `last_error` in the
+diagnostics download. All other entities work without the recorder.
 
-- **Thermal disinfection start time is now a time entity.** The former number entity
-  (minutes after midnight, e.g. `number.thermal_disinfect_time`) is replaced by a time
-  entity (e.g. `time.thermal_disinfect_time`; HA appends `_2` if that ID is taken). Its
-  name, icon, area, aliases and enabled/visible state are carried over. Automations and
-  dashboards are not updated automatically: `number.set_value` with `value: 60` becomes
-  `time.set_value` with `time: "01:00:00"`. The history of the old number entity is not
-  carried over.
-- **Zone target temperature.** The climate entity now writes the manual setpoint in manual
-  mode and the clock override setpoint in automatic mode (the effective setpoint is
-  read-only). The current mode is read from Bosch right before the write; in mode `off`
-  the action is rejected. `climate.set_temperature` with `hvac_mode` switches the mode
-  first.
-- **DHW limits** follow the CT200: extra DHW duration 15–2880 min in 15-min steps,
-  high temperature level 10–80 °C in 1 °C steps.
+## Actions
 
-## Debugging
+| Action | Purpose |
+|---|---|
+| `bosch.update_thermostat` | Request an immediate refresh (the slow groups keep their 15-minute interval). |
+| `bosch.send_custom_get` | Read a PointT resource; `path` starts with `/`, e.g. `/zones/zn1/temperatureActual`. Returns `data`, a list with one payload per selected CT200. |
+| `bosch.send_custom_put_float` | Write a number (`path`, `value`). |
+| `bosch.send_custom_put_string` | Write a text (`path`, `value`). |
 
-- **Diagnostics:** *Settings → Devices & Services → Bosch CT200 → Download diagnostics*
-  (tokens and identifiers are redacted).
-- **Read/write any PointT path:** actions `bosch.send_custom_get`,
-  `bosch.send_custom_put_string` and `bosch.send_custom_put_float`.
+The write actions change the device. Bosch accepts only writable resources and valid
+values. All selected devices are checked before the first write; writes to several
+devices are not a transaction.
+
+## Languages
+
+Setup and options are available in English and German. Device names and some entity
+names are translated; other entity names and action descriptions are in English. French, Italian, Dutch, Polish and Slovak are incomplete
+(among others options, presets, feature groups and boiler entities are missing); missing
+texts fall back to English.
+
+## Troubleshooting and support
+
+- **Diagnostics:** *Settings → Devices & services → Bosch CT200 → Download diagnostics*.
+  Tokens and identifiers are redacted; prefer it over logs. Log messages of the
+  integration show only the last three characters of the gateway ID and UUID; Home
+  Assistant's own messages (e.g. the entry title) may contain the full ID.
+- Before sharing logs, screenshots or statistic IDs, remove gateway IDs, room names and
+  sign-in URLs.
+
+## Removal
+
+- To stop using a feature group, deselect it in the options (see above).
+- To remove the integration: update automations and dashboards that use its entities,
+  delete the Bosch CT200 entry under *Settings → Devices & services*, then remove the
+  integration in HACS (or delete `<config>/custom_components/bosch`) and restart Home
+  Assistant. Imported energy statistics are not deleted automatically; remove them under
+  *Developer tools → Statistics* if wanted.
+
+## Changelog
+
+Changes and upgrade steps per version: [CHANGELOG.md](CHANGELOG.md). Release process:
+[RELEASING.md](RELEASING.md).

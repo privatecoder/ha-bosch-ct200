@@ -21,7 +21,6 @@ waits for the recorder database. All recorder imports are lazy.
 from __future__ import annotations
 
 import asyncio
-import logging
 import math
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -40,7 +39,9 @@ from .const import DOMAIN, ENERGY_IMPORT_INTERVAL
 if TYPE_CHECKING:
     from homeassistant.config_entries import ConfigEntry
 
-_LOGGER = logging.getLogger(__name__)
+from .const import get_logger, register_redaction  # noqa: E402
+
+_LOGGER = get_logger(__name__)
 
 HISTORY_PATH = "/energy/history"
 HISTORY_COUNT_PATH = "/energy/historyEntries"
@@ -179,6 +180,7 @@ class EnergyHistoryImporter:
         self.hass = hass
         self.client = client
         object_id = slugify(uuid)
+        register_redaction(object_id)  # statistic IDs may appear in error texts
         self.heating_statistic_id = f"{DOMAIN}:gas_heating_{object_id}"
         self.dhw_statistic_id = f"{DOMAIN}:gas_dhw_{object_id}"
         self.outdoor_statistic_id = f"{DOMAIN}:outdoor_daily_{object_id}"
@@ -187,7 +189,8 @@ class EnergyHistoryImporter:
         self.recorder_available = False
         self.last_run: datetime | None = None
         self.last_success: datetime | None = None
-        # Free text for the log only; diagnostics use last_error_info.
+        # Free text kept in memory only (never logged or exported); logs and
+        # diagnostics use last_error_info.
         self.last_error: str | None = None
         # Structured, export-safe: {"phase", "type", "http_status"} or None.
         self.last_error_info: dict[str, Any] | None = None
@@ -414,7 +417,15 @@ class EnergyHistoryImporter:
             except Exception as err:  # pylint: disable=broad-except
                 self.last_error = f"{type(err).__name__}: {err}"
                 self.last_error_info = self._error_info(err)
-                _LOGGER.warning("Energy history import failed (retrying later): %s", self.last_error)
+                # Structured fields only: error texts can carry SQL parameters
+                # or URLs with identifiers.
+                info = self.last_error_info
+                _LOGGER.warning(
+                    "Energy history import failed in phase %s (%s%s); retrying later",
+                    info["phase"],
+                    info["type"],
+                    f", HTTP {info['http_status']}" if info["http_status"] else "",
+                )
                 return
             self.last_error = None
             self.last_error_info = None

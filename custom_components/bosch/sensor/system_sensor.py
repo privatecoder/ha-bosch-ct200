@@ -1,6 +1,5 @@
 """Support for Bosch REST System Sensors (humidity, outdoor temp, etc)."""
 from __future__ import annotations
-import logging
 
 from homeassistant.components.sensor import (
     SensorEntity,
@@ -13,7 +12,9 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from ..bosch_entity import BoschCoordinatorEntity, BoschEntity
 
-_LOGGER = logging.getLogger(__name__)
+from ..const import get_logger  # noqa: E402
+
+_LOGGER = get_logger(__name__)
 
 
 class RestSystemSensor(BoschCoordinatorEntity, BoschEntity, SensorEntity):

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import logging
 
 from homeassistant.components.number import NumberEntity
 from homeassistant.components.number.const import NumberMode
@@ -20,7 +19,9 @@ from .const import (
 )
 from .scope import in_scope
 
-_LOGGER = logging.getLogger(__name__)
+from .const import get_logger  # noqa: E402
+
+_LOGGER = get_logger(__name__)
 
 
 def _validate_range(entity: NumberEntity, value: float) -> None:

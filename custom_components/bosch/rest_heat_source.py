@@ -1,13 +1,16 @@
 """Heat source (boiler) model for the CT200 PointT resources."""
 from __future__ import annotations
 
-import logging
 from typing import TYPE_CHECKING, Any
+
+from .const import redact_id
 
 if TYPE_CHECKING:
     from .pointt_rest_client import PointTRestClient
 
-_LOGGER = logging.getLogger(__name__)
+from .const import get_logger  # noqa: E402
+
+_LOGGER = get_logger(__name__)
 
 # Bosch Condens 6000 W, 6 721 836 887, p. 53 (operating/status codes).
 STATUS_CODE_DESCRIPTIONS: dict[int, str] = {
@@ -219,7 +222,7 @@ class RestHeatSource:
             _LOGGER.warning(
                 "Unknown flame indication %r on %s; reported as 'unknown'",
                 self._flame_indication,
-                self.device_id,
+                redact_id(self.device_id),
             )
         return "unknown"
 

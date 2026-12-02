@@ -1235,3 +1235,56 @@ def test_strict_target_resolution_with_new_ha_devices(device, resolves):
                 services._resolve_entry_contexts(hass, ["dev"], strict=True)
     finally:
         services.dr = original_dr
+
+
+def test_redact_id_keeps_only_the_last_characters():
+    from custom_components.bosch.const import redact_id
+
+    assert redact_id("123456789") == "…789"
+    assert redact_id("12") == "…"
+    assert redact_id(None) == "…"
+
+
+@pytest.mark.asyncio
+async def test_bulk_failure_log_does_not_contain_the_gateway_id(caplog):
+    """Logs are often shared for support; the full gateway ID stays out."""
+    wrapper, client, _, _ = _make_wrapper({OUTDOOR})
+    client.post_bulk_resources = AsyncMock(side_effect=aiohttp.ClientError("boom"))
+    with pytest.raises(UpdateFailed):
+        await wrapper.update()
+    assert "Bulk fetch failed" in caplog.text
+    assert "123456789" not in caplog.text
+
+
+def test_logs_never_contain_registered_ids_or_gateway_urls(caplog):
+    """Messages, exception texts and tracebacks of the integration are redacted."""
+    import logging
+
+    from multidict import CIMultiDict, CIMultiDictProxy
+    from yarl import URL
+
+    from custom_components.bosch import pointt_rest_client
+    from custom_components.bosch import __init__ as integration_init  # noqa: F401
+    from custom_components.bosch.const import get_logger, register_redaction
+
+    register_redaction("987654321", "uuid-secret-1")
+    url = URL("https://pointt-api.example/pointt-api/api/v1/gateways/555666777/resource/zones")
+    err = aiohttp.ClientResponseError(
+        aiohttp.RequestInfo(url, "GET", CIMultiDictProxy(CIMultiDict()), url),
+        (),
+        status=500,
+        message="Server Error",
+    )
+    caplog.set_level(logging.DEBUG)
+    pointt_rest_client._LOGGER.error("API error getting resource %s: %s", "/zones", err)
+    logger = get_logger("custom_components.bosch.test_redaction")
+    logger.warning("Bulk fetch failed for %s (%s)", "987654321", "uuid-secret-1")
+    try:
+        raise RuntimeError("gateway 987654321 failed")
+    except RuntimeError:
+        logger.exception("Unexpected error")
+
+    text = caplog.text + "".join(r.exc_text or "" for r in caplog.records)
+    for secret in ("555666777", "987654321", "uuid-secret-1"):
+        assert secret not in text
+    assert "…777" in text and "…321" in text

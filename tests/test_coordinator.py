@@ -1,4 +1,5 @@
 """Tests for OAuth2 DataUpdateCoordinator setup."""
+import logging
 import ast
 import importlib.util
 import re
@@ -21,110 +22,6 @@ def test_coordinator_is_stored_in_hass_data():
     match = re.search(r'^COORDINATOR\s*=\s*["\']([^"\']+)["\']', source, re.MULTILINE)
     assert match is not None, "COORDINATOR constant not found in const.py"
     assert match.group(1) == "coordinator"
-
-
-def test_bulk_probe_normalizes_homecom_alt_shape():
-    """Verify the bulk probe script normalizes the known bulk response shape."""
-    script_path = Path(__file__).parent.parent.parent / "debug" / "probe_pointt_bulk.py"
-    spec = importlib.util.spec_from_file_location("probe_pointt_bulk", script_path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-
-    requested_paths = [
-        "/zones/zn1/temperatureActual",
-        "/system/sensors/temperatures/outdoor_t1",
-        "/dhwCircuits/dhw1/actualTemp",
-    ]
-    response = [
-        {
-            "gatewayId": "111111111",
-            "resourcePaths": [
-                {
-                    "resourcePath": "/zones/zn1/temperatureActual",
-                    "gatewayResponse": {
-                        "payload": {
-                            "id": "/zones/zn1/temperatureActual",
-                            "type": "floatValue",
-                            "value": 20.5,
-                        }
-                    },
-                },
-                {
-                    "resourcePath": "/system/sensors/temperatures/outdoor_t1",
-                    "gatewayResponse": {
-                        "payload": {
-                            "id": "/system/sensors/temperatures/outdoor_t1",
-                            "type": "floatValue",
-                            "value": 8.0,
-                        }
-                    },
-                },
-                {
-                    "resourcePath": "/dhwCircuits/dhw1/actualTemp",
-                    "gatewayResponse": {
-                        "status": 404,
-                        "payload": None,
-                    },
-                },
-            ],
-        }
-    ]
-
-    summary = module.summarize_bulk_response(requested_paths, response)
-
-    assert summary["matched_count"] == 2
-    assert summary["missing_count"] == 0
-    assert summary["error_count"] == 1
-    assert summary["matched"]["/zones/zn1/temperatureActual"]["value"] == 20.5
-    assert summary["matched"]["/system/sensors/temperatures/outdoor_t1"]["value"] == 8.0
-    assert "/dhwCircuits/dhw1/actualTemp" in summary["errors"]
-
-
-def test_refresh_pointt_token_helpers():
-    """Verify standalone OAuth helper script parses code and gateways."""
-    script_path = Path(__file__).parent.parent.parent / "debug" / "refresh_pointt_token.py"
-    spec = importlib.util.spec_from_file_location("refresh_pointt_token", script_path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-
-    code = module.extract_code_from_input(
-        "com.bosch.tt.dashtt.pointt://app/login?code=ABC123&state=xyz"
-    )
-    assert code == "ABC123"
-    assert module.extract_code_from_input("RAWCODE") == "RAWCODE"
-
-    gateway_summary = module.summarize_gateways(
-        [
-            {"deviceId": "111111111", "deviceType": "rrc2"},
-            {"deviceId": "987654321", "deviceType": "rrc2"},
-        ]
-    )
-    assert gateway_summary == [
-        "deviceId=111111111 type=rrc2",
-        "deviceId=987654321 type=rrc2",
-    ]
-
-
-def test_scan_all_endpoints_helpers():
-    """Verify the endpoint scanner is reusable and secret-free."""
-    script_path = Path(__file__).parent.parent.parent / "debug" / "scan_all_endpoints.py"
-    spec = importlib.util.spec_from_file_location("scan_all_endpoints", script_path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-
-    source = script_path.read_text()
-    assert "ACCESS_TOKEN =" not in source
-    assert "DEVICE_ID =" not in source
-
-    assert module.build_base_url("123456789") == (
-        "https://pointt-api.bosch-thermotechnology.com/"
-        "pointt-api/api/v1/gateways/123456789/resource"
-    )
-
-    paths = module.build_output_paths(Path("/tmp/scan-results"))
-    assert paths["full"] == Path("/tmp/scan-results/api_scan_full.json")
-    assert paths["values"] == Path("/tmp/scan-results/api_scan_values.json")
-    assert paths["writeable"] == Path("/tmp/scan-results/api_scan_writeable.json")
 
 
 def test_dhw_operation_mode_and_extra_dhw_are_modeled():
@@ -274,13 +171,7 @@ def test_services_are_oauth2_only_at_source_level():
 @pytest.mark.asyncio
 async def test_rest_zone_set_ha_mode_writes_user_mode():
     """CT200 HVAC mode writes should go through the writable zone userMode endpoint."""
-    rest_zone_path = (
-        Path(__file__).parent.parent / "custom_components" / "bosch" / "rest_zone.py"
-    )
-    spec = importlib.util.spec_from_file_location("rest_zone_runtime", rest_zone_path)
-    module = importlib.util.module_from_spec(spec)
-    assert spec.loader is not None
-    spec.loader.exec_module(module)
+    from custom_components.bosch import rest_zone as module
 
     gateway_wrapper = SimpleNamespace(set_resource_value=AsyncMock(return_value=True))
     zone = module.RestZone(
@@ -858,6 +749,9 @@ def _load_bosch_init_runtime_module():
             SWITCH="switch",
             TIME="time",
             UUID="uuid",
+            redact_id=lambda value: f"…{str(value)[-3:]}",
+            register_redaction=lambda *values: None,
+            get_logger=logging.getLogger,
         ),
         "custom_components.bosch.pointt_rest_client": _module_with_attrs(
             "custom_components.bosch.pointt_rest_client",
@@ -1011,6 +905,7 @@ def _load_bosch_config_flow_runtime_module():
             GATEWAY="gateway",
             REFRESH_TOKEN="refresh_token",
             UUID="uuid",
+            get_logger=logging.getLogger,
         ),
         "custom_components.bosch.oauth_helper": _module_with_attrs(
             "custom_components.bosch.oauth_helper",

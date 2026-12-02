@@ -1,4 +1,6 @@
 """Constants for the bosch component."""
+import logging
+import re
 from datetime import timedelta
 
 DOMAIN = "bosch"
@@ -57,3 +59,60 @@ OAUTH_SCOPES = (
     "pointt.castt.flow.token-exchange "
     "bacon hcc.tariff.read"
 )
+
+
+def redact_id(value) -> str:
+    """Shorten a gateway ID for logs and error messages (last 3 characters)."""
+    text = str(value or "")
+    return f"…{text[-3:]}" if len(text) > 3 else "…"
+
+
+# Gateway IDs and UUIDs registered by the setup; removed from every log record of
+# this integration (logs are often shared for support).
+_REDACTED_VALUES: set[str] = set()
+_GATEWAY_IN_URL = re.compile(r"(/gateways/)([^/\s?\"']+)")
+
+
+def register_redaction(*values) -> None:
+    """Hide these identifiers in all log records of the integration."""
+    for value in values:
+        text = str(value or "")
+        if len(text) > 3:
+            _REDACTED_VALUES.add(text)
+
+
+def redact_text(text: str) -> str:
+    """Replace registered identifiers and gateway IDs in PointT URLs."""
+    for value in sorted(_REDACTED_VALUES, key=len, reverse=True):
+        if value in text:
+            text = text.replace(value, redact_id(value))
+    return _GATEWAY_IN_URL.sub(lambda m: m.group(1) + redact_id(m.group(2)), text)
+
+
+class _RedactingFilter(logging.Filter):
+    """Redact identifiers in the final message and in tracebacks."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        try:
+            message = record.getMessage()
+        except Exception:  # pylint: disable=broad-except
+            return True
+        redacted = redact_text(message)
+        if redacted != message:
+            record.msg, record.args = redacted, None
+        if record.exc_info and not record.exc_text:
+            record.exc_text = redact_text(logging.Formatter().formatException(record.exc_info))
+        elif record.exc_text:
+            record.exc_text = redact_text(record.exc_text)
+        return True
+
+
+_FILTER = _RedactingFilter()
+
+
+def get_logger(name: str) -> logging.Logger:
+    """Module logger of the integration with identifier redaction."""
+    logger = logging.getLogger(name)
+    if _FILTER not in logger.filters:
+        logger.addFilter(_FILTER)
+    return logger

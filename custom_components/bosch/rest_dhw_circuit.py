@@ -1,13 +1,14 @@
 """REST API DHW Circuit wrapper for OAuth2 authentication."""
 from __future__ import annotations
 
-import logging
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from .pointt_rest_client import PointTRestClient
 
-_LOGGER = logging.getLogger(__name__)
+from .const import get_logger  # noqa: E402
+
+_LOGGER = get_logger(__name__)
 
 
 def _as_float(data: dict[str, Any] | None) -> float | None:

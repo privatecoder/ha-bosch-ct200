@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import base64
 import hashlib
-import logging
 
 import aiohttp
 import voluptuous as vol
@@ -30,7 +29,9 @@ from .scope import (
 )
 from .exceptions import PointTTransientError
 
-_LOGGER = logging.getLogger(__name__)
+from .const import get_logger  # noqa: E402
+
+_LOGGER = get_logger(__name__)
 
 
 class BoschFlowHandler(config_entries.ConfigFlow):

@@ -5,46 +5,58 @@ update_thermostat:
     device:
       integration: bosch
 send_custom_put_float:
-  description: Send a custom PointT PUT request with a numeric value.
-  target:
-    device:
-      integration: bosch
-  fields:
-    path:
-      description: URI to send put command
-      example: '"/dhwCircuits/dhw1/temperatureLevels/high"'
-    value:
-      description: Value to send
-      example: 50.0
-      selector:
-        number:
-          min: 0
-          max: 70
-send_custom_put_string:
-  description: Send a custom PointT PUT request with a string value.
-  target:
-    device:
-      integration: bosch
-  fields:
-    path:
-      description: URI to send put command
-      example: '"/system/holidayModes/hm1/startStop"'
-      selector:
-        text:
-    value:
-      description: Value to send
-      example: '2022-05-17'
-      selector:
-        text:
-send_custom_get:
-  description: Send a custom PointT GET request.
+  description: >-
+    Write a numeric value to a PointT resource of the selected CT200. This changes the
+    device; Bosch only accepts writable resources and valid values.
   target:
     device:
       integration: bosch
   fields:
     path:
       required: true
-      description: URI to send get command
-      example: '"/system/holidayModes/hm1/startStop"'
+      description: PointT resource path, starting with "/".
+      example: /dhwCircuits/dhw1/temperatureLevels/high
+      selector:
+        text:
+    value:
+      required: true
+      description: Numeric value to write.
+      example: 50.0
+      selector:
+        number:
+          mode: box
+          step: any
+send_custom_put_string:
+  description: >-
+    Write a text value to a PointT resource of the selected CT200. This changes the
+    device; Bosch only accepts writable resources and valid values.
+  target:
+    device:
+      integration: bosch
+  fields:
+    path:
+      required: true
+      description: PointT resource path, starting with "/".
+      example: /zones/zn1/userMode
+      selector:
+        text:
+    value:
+      required: true
+      description: Text value to write.
+      example: manual
+      selector:
+        text:
+send_custom_get:
+  description: >-
+    Read a PointT resource of the selected CT200 and return its payload as the action
+    response.
+  target:
+    device:
+      integration: bosch
+  fields:
+    path:
+      required: true
+      description: PointT resource path, starting with "/".
+      example: /zones/zn1/temperatureActual
       selector:
         text:

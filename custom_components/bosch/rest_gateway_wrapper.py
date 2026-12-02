@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import asyncio
-import logging
 import math
 import time
 from typing import Any, Callable, TYPE_CHECKING
@@ -12,7 +11,14 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
 from homeassistant.helpers.update_coordinator import UpdateFailed
 
-from .const import DEVICE_ID, SCAN_INTERVAL, SLOW_SCAN_INTERVAL, STALE_AFTER, UUID
+from .const import (
+    DEVICE_ID,
+    SCAN_INTERVAL,
+    SLOW_SCAN_INTERVAL,
+    STALE_AFTER,
+    UUID,
+    redact_id,
+)
 from .exceptions import PointTTransientError
 from .rest_dhw_circuit import RestDhwCircuit
 from .rest_heat_source import RestHeatSource
@@ -22,7 +28,9 @@ from .rest_zone import RestZone
 if TYPE_CHECKING:
     from .pointt_rest_client import PointTRestClient
 
-_LOGGER = logging.getLogger(__name__)
+from .const import get_logger  # noqa: E402
+
+_LOGGER = get_logger(__name__)
 
 
 class RestGatewayWrapper:
@@ -252,7 +260,11 @@ class RestGatewayWrapper:
         self.uuid = entry.data.get(UUID)
         self.device_id = entry.data.get(DEVICE_ID)
         if not self.uuid or not self.device_id:
-            _LOGGER.error("Config entry missing required keys: uuid=%s, device_id=%s", self.uuid, self.device_id)
+            _LOGGER.error(
+                "Config entry missing required keys: uuid=%s, device_id=%s",
+                redact_id(self.uuid),
+                redact_id(self.device_id),
+            )
             raise ValueError("Invalid config entry: missing uuid or device_id")
         self._zones = {}
         self._resource_cache: dict[str, Any] = {}
@@ -398,7 +410,7 @@ class RestGatewayWrapper:
 
             _LOGGER.info(
                 "Initialized gateway %s (firmware: %s, zones: %d, REST heating circuits: %d, DHW circuits: %d)",
-                self.device_id,
+                redact_id(self.device_id),
                 self.firmware,
                 len(self._zones),
                 len(self._rest_heating_circuits),
@@ -576,7 +588,7 @@ class RestGatewayWrapper:
         """
         if not hasattr(self.client, "post_bulk_resources"):
             raise UpdateFailed(
-                f"Client for {self.device_id} does not support PointT bulk reads"
+                f"Client for {redact_id(self.device_id)} does not support PointT bulk reads"
             )
 
         expected_paths: set[str] = set()
@@ -610,7 +622,7 @@ class RestGatewayWrapper:
                     if attempt == 1:
                         _LOGGER.warning(
                             "Bulk fetch failed for %s group %s (%d endpoints): %s",
-                            self.device_id,
+                            redact_id(self.device_id),
                             group_name,
                             len(bulk_paths),
                             err,
@@ -632,7 +644,7 @@ class RestGatewayWrapper:
                 # paths count as failed and keep their previous receive time.
                 _LOGGER.warning(
                     "Unusable bulk answer for %s group %s: %s",
-                    self.device_id,
+                    redact_id(self.device_id),
                     group_name,
                     err,
                 )
@@ -690,13 +702,13 @@ class RestGatewayWrapper:
             # E.g. every modeled path was blacklisted after 403 answers: a
             # poll that requested nothing must not report success.
             raise UpdateFailed(
-                f"No PointT resources left to request for {self.device_id} "
+                f"No PointT resources left to request for {redact_id(self.device_id)} "
                 f"({len(self._bulk_blacklist)} blacklisted)"
             )
         if not (expected_paths & seen_paths):
             raise UpdateFailed(
                 f"No valid data from Bosch PointT for any of {len(expected_paths)} "
-                f"resources of {self.device_id}"
+                f"resources of {redact_id(self.device_id)}"
             )
 
         if failed_paths:
@@ -716,7 +728,7 @@ class RestGatewayWrapper:
         try:
             self.entry.async_start_reauth(self.hass)
         except Exception as err:  # pylint: disable=broad-except
-            _LOGGER.error("Could not start reauth for %s: %s", self.device_id, err)
+            _LOGGER.error("Could not start reauth for %s: %s", redact_id(self.device_id), err)
 
     def zone_lock(self, zone_id: str) -> asyncio.Lock:
         """Return the command lock of a zone."""

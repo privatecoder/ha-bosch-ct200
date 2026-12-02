@@ -4,14 +4,14 @@
     "step": {
       "oauth_browser": {
         "title": "Bosch SingleKey ID Authorization",
-        "description": "1. Left-click and open the authorization link [here]({auth_url})\n\n2. Log in with your Bosch ID credentials\n\n3. After login, the browser may stay on a redirection page. This is expected.\n\n4. Open browser DevTools (F12) and switch to the Network tab.\n\n5. Find the blocked request starting with 'com.bosch.tt.dashtt.pointt://app/login?code=...'\n\n6. Right-click it and copy the full request URL.\n\n7. Paste the complete URL below. The integration will extract the authorization code automatically.",
+        "description": "1. In a desktop browser, open the developer tools (F12), switch to the Network tab and enable 'Preserve log'.\n\n2. Open the authorization link [here]({auth_url}) in that tab and sign in with your Bosch ID.\n\n3. After sign-in the page may stay blank or on a redirection page. This is expected.\n\n4. In the Network tab, find the request starting with 'com.bosch.tt.dashtt.pointt://app/login?code=...'.\n\n5. Copy its full request URL (right-click → Copy URL).\n\n6. Paste it below, in this dialog only. The integration extracts the authorization code.",
         "data": {
           "code": "Full redirect URL or authorization code"
         }
       },
       "reauth_confirm": {
         "title": "Re-authenticate Bosch CT200",
-        "description": "The stored refresh token was rejected by Bosch SingleKey ID and a new sign-in is required. The most common cause is that the same Bosch account was used to sign in again elsewhere (for example in the EasyControl mobile app), which invalidates older refresh tokens.\n\n1. Left-click and open the authorization link [here]({auth_url})\n\n2. Log in with your Bosch ID credentials\n\n3. After login, the browser may stay on a redirection page. This is expected.\n\n4. Open browser DevTools (F12) and switch to the Network tab.\n\n5. Find the blocked request starting with 'com.bosch.tt.dashtt.pointt://app/login?code=...'\n\n6. Right-click it and copy the full request URL.\n\n7. Paste the complete URL below. The integration will extract the authorization code automatically.",
+        "description": "Bosch SingleKey ID rejected the stored refresh token, so a new sign-in is required. This can happen, for example, after signing in again with the same Bosch account elsewhere (such as the EasyControl app), a password change or when the token expires. Sign in with an account that has access to the configured CT200.\n\n1. In a desktop browser, open the developer tools (F12), switch to the Network tab and enable 'Preserve log'.\n\n2. Open the authorization link [here]({auth_url}) in that tab and sign in with your Bosch ID.\n\n3. After sign-in the page may stay blank or on a redirection page. This is expected.\n\n4. In the Network tab, find the request starting with 'com.bosch.tt.dashtt.pointt://app/login?code=...'.\n\n5. Copy its full request URL (right-click → Copy URL).\n\n6. Paste it below, in this dialog only. The integration extracts the authorization code.",
         "data": {
           "code": "Full redirect URL or authorization code"
         }
@@ -32,7 +32,7 @@
       "network_error": "Cannot connect to authentication server. Check your internet connection.",
       "auth_failed": "Authentication failed. Please try again.",
       "no_devices": "No Bosch CT200 devices found for this account",
-      "reauth_device_mismatch": "The signed-in Bosch account does not contain the originally configured CT200. Sign in with the same account that owns this device."
+      "reauth_device_mismatch": "The signed-in Bosch account has no access to the configured CT200. Sign in with an account that has access to this CT200."
     },
     "abort": {
       "already_configured": "This Bosch CT200 is already configured",

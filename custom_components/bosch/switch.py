@@ -1,5 +1,4 @@
 """Support for Bosch CT200 switch entities."""
-import logging
 
 from homeassistant.components.switch import SwitchEntity
 from homeassistant.exceptions import HomeAssistantError
@@ -16,7 +15,9 @@ from .const import (
 from .relevance import decode_on_off
 from .scope import in_scope
 
-_LOGGER = logging.getLogger(__name__)
+from .const import get_logger  # noqa: E402
+
+_LOGGER = get_logger(__name__)
 
 
 async def async_setup_entry(hass, config_entry, async_add_entities):
