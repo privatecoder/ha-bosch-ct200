@@ -3,6 +3,19 @@
 All notable changes to this integration. Versions follow the GitHub releases;
 each entry lists what changed and what to do when upgrading.
 
+## v0.5.6 – 2026-12-02
+
+### Changed
+
+- Clearer status texts for operating states: 202 "Anti-cycle delay active" / "Taktsperre
+  aktiv", 305 "… (hot water)" / "… (Warmwasser)", 208 test mode active, 268 component
+  test mode active, 270 ignition in progress, 283 burner starting, 321 self-test running.
+
+### Upgrading
+
+If a template or automation matches one of these descriptions, switch it to the numeric
+status code before updating.
+
 ## v0.5.5 – 2026-12-02
 
 ### Added
