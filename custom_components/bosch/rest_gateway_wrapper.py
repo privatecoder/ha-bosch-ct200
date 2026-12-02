@@ -262,6 +262,8 @@ class RestGatewayWrapper:
         self._bulk_blacklist: set[str] = set(self.BULK_BLACKLIST)
         # Options applied by the running setup (entity scope), see __init__.
         self.scope_options: dict | None = None
+        # Device registry ID of the CT200 root device (set by the setup).
+        self.root_device_id: str | None = None
         # Monotonic time of the last *validly received* payload per path.
         # Optimistic writes never touch this.
         self._last_valid: dict[str, float] = {}

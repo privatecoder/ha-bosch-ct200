@@ -24,7 +24,19 @@ def _make_gateway():
         device_type="CT200 (EasyControl)",
         firmware="05.04.00",
         system_cache={},
+        root_device_id="root-device-id",
     )
+
+
+def _assert_via_root(info):
+    """Linked to the root: registry ID on HA 2026.11+, identifier before."""
+    from custom_components.bosch import devices
+
+    if devices.SUPPORTS_VIA_DEVICE_ID:
+        assert info["via_device_id"] == "root-device-id"
+        assert "via_device" not in info
+    else:
+        assert info["via_device"] == (DOMAIN, f"{U}_ct200")
 
 
 def _zone():
@@ -78,7 +90,7 @@ def test_zone_hc_dhw_devices_use_pairs_and_translations():
     assert zone_sensor.device_info["identifiers"] == {(DOMAIN, f"{U}_zn1")}
     assert zone_sensor.device_info["translation_key"] == "zone"
     assert zone_sensor.device_info["translation_placeholders"] == {"name": "Living Room"}
-    assert zone_sensor.device_info["via_device"] == (DOMAIN, f"{U}_ct200")
+    _assert_via_root(zone_sensor.device_info)
     assert dhw_sensor.device_info["identifiers"] == {(DOMAIN, f"{U}_dhw1")}
     assert dhw_sensor.device_info["translation_placeholders"] == {"number": "1"}
     assert hc_number.device_info["identifiers"] == {(DOMAIN, f"{U}_hc1")}
@@ -160,3 +172,41 @@ def test_climate_name_is_translated_in_every_language():
     for path in files:
         data = json.loads(path.read_text(encoding="utf-8"))
         assert data["entity"]["climate"]["zone"]["name"], path.name
+
+
+@pytest.mark.parametrize("supported", [False, True])
+def test_sub_devices_link_to_the_root_by_registry_id_where_supported(monkeypatch, supported):
+    """HA 2026.11 deprecates via_device (identifier) for via_device_id."""
+    from custom_components.bosch import devices
+
+    monkeypatch.setattr(devices, "SUPPORTS_VIA_DEVICE_ID", supported)
+    gateway = _make_gateway()
+    gateway.root_device_id = "root-device-id"
+    infos = [
+        devices.zone_device_info(U, gateway, _zone()),
+        devices.heat_source_device_info(U, "hs1", gateway),
+    ]
+    for info in infos:
+        if supported:
+            assert info["via_device_id"] == "root-device-id"
+            assert "via_device" not in info
+        else:
+            assert info["via_device"] == devices.root_identifier(U)
+            assert "via_device_id" not in info
+
+    gateway.root_device_id = None  # no setup: no deprecated identifier on new HA
+    info = devices.zone_device_info(U, gateway, _zone())
+    if supported:
+        assert "via_device" not in info and "via_device_id" not in info
+    else:
+        assert info["via_device"] == devices.root_identifier(U)
+
+
+def test_via_device_id_support_matches_the_installed_ha():
+    from homeassistant.helpers.device_registry import DeviceInfo
+
+    from custom_components.bosch import devices
+
+    assert devices.SUPPORTS_VIA_DEVICE_ID is (
+        "via_device_id" in getattr(DeviceInfo, "__optional_keys__", ())
+    )

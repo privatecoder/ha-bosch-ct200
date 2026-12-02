@@ -274,7 +274,7 @@ async def test_stale_effective_setpoint_is_unknown():
     await _seed(wrapper, {ZONE_TEMP: 19.0, EFFECTIVE: 21.5, MODE: "manual"})
     await zone.update()
     climate = RestBoschThermostat(_coordinator(), MagicMock(), "uuid-1", zone, wrapper)
-    assert climate.target_temperature == 21.5
+    assert climate._target() == 21.5
 
     clock.advance(wrapper.stale_after_for(EFFECTIVE) + 1)
     await _seed(wrapper, {ZONE_TEMP: 19.5, MODE: "manual"})
@@ -283,15 +283,15 @@ async def test_stale_effective_setpoint_is_unknown():
     climate._handle_coordinator_update()
 
     assert not wrapper.is_path_fresh(EFFECTIVE)
-    assert climate.target_temperature is None
+    assert climate._target() is None
     # The fresh room temperature stays usable.
     assert climate.available is True
-    assert climate.current_temperature == 19.5
+    assert climate._current() == 19.5
 
     await _seed(wrapper, {ZONE_TEMP: 19.5, EFFECTIVE: 22.0, MODE: "manual"})
     await zone.update()
     climate._handle_coordinator_update()
-    assert climate.target_temperature == 22.0
+    assert climate._target() == 22.0
 
 
 @pytest.mark.asyncio
@@ -329,3 +329,21 @@ def test_celsius_step_and_precision():
     climate.hass.config.units.temperature_unit = UnitOfTemperature.CELSIUS
     assert climate.target_temperature_step == 0.5
     assert climate.precision == PRECISION_TENTHS
+
+
+def test_climate_uses_the_temperature_properties_of_the_installed_ha():
+    """Native properties on HA 2026.11+, the old names before (no overrides of
+    deprecated names, which HA 2026.11 reports and 2027.11 removes)."""
+    from homeassistant.components.climate import ClimateEntity
+
+    from custom_components.bosch import climate as climate_module
+
+    native = hasattr(ClimateEntity, "native_current_temperature")
+    assert climate_module.NATIVE_TEMPERATURES is native
+    own = vars(climate_module.RestBoschThermostat)
+    names = ("temperature_unit", "current_temperature", "target_temperature")
+    if native:
+        assert all(f"native_{name}" in own for name in names)
+        assert not any(name in own for name in names)
+    else:
+        assert all(name in own for name in names)

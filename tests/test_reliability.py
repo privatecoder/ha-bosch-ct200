@@ -492,7 +492,7 @@ async def test_climate_rejected_put_raises_and_keeps_target():
         await climate.async_set_temperature(temperature=23.0)
 
     assert zone.target_temperature == 21.5
-    assert climate.target_temperature == 21.5
+    assert climate._target() == 21.5
     assert wrapper.get_cached_resource("/zones/zn1/temperatureHeatingSetpoint")["value"] == 21.5
     coordinator.async_request_refresh.assert_not_awaited()
 
@@ -979,7 +979,7 @@ async def test_end_to_end_with_real_coordinator_models_and_client():
     transport.values = {ZONE_TEMP: 19.5, HC_SUPPLY: 29.0, VALVE: 0}
     await coordinator.async_refresh()
     assert coordinator.last_update_success is True
-    assert climate.available and climate.current_temperature == 19.5
+    assert climate.available and climate._current() == 19.5
     assert supply.available and supply.native_value == 29.0
     assert valve.available and valve.native_value == 0.0
 
@@ -989,7 +989,7 @@ async def test_end_to_end_with_real_coordinator_models_and_client():
     await coordinator.async_refresh()
     assert coordinator.last_update_success is True
     assert supply.native_value == 31.0
-    assert climate.available and climate.current_temperature == 19.5
+    assert climate.available and climate._current() == 19.5
 
     clock.advance(STALE_AFTER.total_seconds())
     await coordinator.async_refresh()
@@ -1007,7 +1007,7 @@ async def test_end_to_end_with_real_coordinator_models_and_client():
     transport.values = {ZONE_TEMP: 20.0, HC_SUPPLY: 31.0, VALVE: 12}
     await coordinator.async_refresh()
     assert all(e.available for e in (climate, supply, valve))
-    assert climate.current_temperature == 20.0
+    assert climate._current() == 20.0
     assert valve.native_value == 12.0
     await coordinator.async_shutdown()
 
@@ -1100,7 +1100,7 @@ async def test_invalid_user_mode_keeps_confirmed_mode(bad_mode):
     assert wrapper.get_cached_resource(USER_MODE)["value"] == "off"
     # Climate availability still follows the (fresh) temperature main path.
     assert climate.available is True
-    assert climate.current_temperature == 19.5
+    assert climate._current() == 19.5
 
 
 @pytest.mark.parametrize(
@@ -1179,3 +1179,59 @@ async def test_all_groups_defective_still_fails():
 def test_overflowing_integer_is_unusable_not_an_exception():
     assert RestGatewayWrapper._is_usable_payload(ZONE_TEMP, {"value": 10**400}) is False
     assert RestGatewayWrapper._is_usable_payload(ZONE_TEMP, {"value": 10**5}) is True
+
+
+class _NewHaDevice:
+    """HA 2026.11 device: single config entry; the old set is deprecated."""
+
+    def __init__(self, entry_id, composite_entries=None):
+        self.config_entry_id = entry_id
+        self._composite = composite_entries
+
+    @property
+    def is_composite_device(self):
+        return self._composite is not None
+
+    @property
+    def config_entries(self):
+        if self._composite is None:
+            raise AssertionError("deprecated config_entries read for a regular device")
+        return set(self._composite)
+
+
+def test_device_config_entries_across_ha_versions():
+    assert services._device_config_entry_ids(_NewHaDevice("entry-1")) == {"entry-1"}
+    composite = _NewHaDevice("entry-1", composite_entries={"entry-1", "entry-2"})
+    assert services._device_config_entry_ids(composite) == {"entry-1", "entry-2"}
+    old_ha = SimpleNamespace(config_entries={"entry-1", "entry-3"})
+    assert services._device_config_entry_ids(old_ha) == {"entry-1", "entry-3"}
+
+
+@pytest.mark.parametrize(
+    ("device", "resolves"),
+    [
+        (_NewHaDevice("entry-loaded"), True),
+        (_NewHaDevice("entry-other"), False),
+        (_NewHaDevice("entry-other", composite_entries={"entry-other", "entry-loaded"}), True),
+    ],
+)
+def test_strict_target_resolution_with_new_ha_devices(device, resolves):
+    entries = {
+        "entry-loaded": SimpleNamespace(entry_id="entry-loaded", domain="bosch"),
+        "entry-other": SimpleNamespace(entry_id="entry-other", domain="other"),
+    }
+    context = {"entry_id": "entry-loaded"}
+    hass = SimpleNamespace(
+        data={"bosch": {"uuid-1": context}},
+        config_entries=SimpleNamespace(async_get_entry=entries.get),
+    )
+    original_dr = services.dr
+    services.dr = SimpleNamespace(async_get=lambda hass: SimpleNamespace(async_get={"dev": device}.get))
+    try:
+        if resolves:
+            assert services._resolve_entry_contexts(hass, ["dev"], strict=True) == [context]
+        else:
+            with pytest.raises(ServiceValidationError):
+                services._resolve_entry_contexts(hass, ["dev"], strict=True)
+    finally:
+        services.dr = original_dr

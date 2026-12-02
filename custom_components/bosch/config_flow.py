@@ -37,7 +37,6 @@ class BoschFlowHandler(config_entries.ConfigFlow):
     """Handle a Bosch CT200 config flow."""
 
     VERSION = 1
-    CONNECTION_CLASS = config_entries.CONN_CLASS_CLOUD_POLL
 
     @staticmethod
     @callback
@@ -382,7 +381,7 @@ class BoschFlowHandler(config_entries.ConfigFlow):
             _LOGGER.error("Error during OAuth reauth: %s", err)
             return self._show_reauth_form(errors={"base": "auth_failed"})
 
-        return self.async_update_reload_and_abort(
+        self.hass.config_entries.async_update_entry(
             entry,
             data={
                 **entry.data,
@@ -390,8 +389,12 @@ class BoschFlowHandler(config_entries.ConfigFlow):
                 ACCESS_TOKEN: self._pending_access_token,
                 REFRESH_TOKEN: self._pending_refresh_token,
             },
-            reason="reauth_successful",
         )
+        # Reload once, also while the entry is loaded: its update listener
+        # reloads only on option changes (token rotation must not reload), and
+        # HA 2026.12 rejects async_update_reload_and_abort with a listener.
+        self.hass.config_entries.async_schedule_reload(entry.entry_id)
+        return self.async_abort(reason="reauth_successful")
 
     async def async_step_select_gateway(self, user_input=None):
         """Select one CT200 gateway when multiple are available."""

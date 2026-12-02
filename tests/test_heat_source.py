@@ -8,6 +8,8 @@ from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+
+from custom_components.bosch import devices
 from homeassistant.components.binary_sensor import BinarySensorDeviceClass
 from homeassistant.components.sensor import SensorDeviceClass, SensorStateClass
 from homeassistant.const import EntityCategory, PERCENTAGE, UnitOfTemperature, UnitOfTime
@@ -392,6 +394,7 @@ async def _setup_platform(module, wrapper, coordinator):
 @pytest.mark.asyncio
 async def test_sensor_platform_adds_heat_source_sensors_with_metadata():
     wrapper, _, _ = await _wrapper()
+    wrapper.root_device_id = "root-device-id"
     await wrapper.update()
     added = await _setup_platform(sensor_platform, wrapper, _coordinator())
     sensors = {e.entity_description.key: e for e in added if isinstance(e, BoschHeatSourceSensor)}
@@ -409,7 +412,10 @@ async def test_sensor_platform_adds_heat_source_sensors_with_metadata():
         assert sensor.entity_category == category, key
         info = sensor.device_info
         assert info["identifiers"] == {(DOMAIN, f"{UUID}_hs1")}
-        assert info["via_device"] == (DOMAIN, f"{UUID}_ct200")
+        if devices.SUPPORTS_VIA_DEVICE_ID:  # HA 2026.11+: registry ID
+            assert info["via_device_id"] == "root-device-id"
+        else:
+            assert info["via_device"] == (DOMAIN, f"{UUID}_ct200")
 
     assert sensors["burner_modulation"].icon == "mdi:fire"
     assert sensors["burner_starts"].icon == "mdi:counter"

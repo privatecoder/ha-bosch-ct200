@@ -165,9 +165,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     }
 
     device_registry = dr.async_get(hass)
-    device_registry.async_get_or_create(
+    root_device = device_registry.async_get_or_create(
         config_entry_id=entry.entry_id, **root_device_info(uuid, gateway)
     )
+    # Sub-devices link to the root by its registry ID (see devices.py).
+    gateway.root_device_id = root_device.id
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     # Entity scope (options): drop entities of unselected feature groups and
