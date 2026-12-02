@@ -3,6 +3,30 @@
 All notable changes to this integration. Versions follow the GitHub releases;
 each entry lists what changed and what to do when upgrading.
 
+## v0.5.5 – 2026-12-02
+
+### Added
+
+- All 140 cause codes of the Bosch Condens 6000 W manual (operating states and faults)
+  are described. The status code sensor has the attributes `description` (German when
+  Home Assistant runs in German, otherwise English), `display_code` (as listed in the
+  manual, e.g. `CE`, `EA`) and `category` (static classification from the manual:
+  `operation`, `locking`, `blocking` or `warning`).
+
+### Fixed
+
+- Status code 308 means "pump running with air", not "pump running".
+
+### Changed
+
+- Several English status descriptions were reworded (e.g. 201 "Hot water active"), and
+  with Home Assistant in German the description is German.
+
+### Upgrading
+
+If a template or automation compares the description text, switch it to the numeric
+status code before updating (e.g. 201 for hot water operation).
+
 ## v0.5.4 – 2026-12-02
 
 ### Changed

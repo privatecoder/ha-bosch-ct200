@@ -121,7 +121,8 @@ class BoschHeatSourceSensor(BoschHeatSourceEntity, SensorEntity):
         """Return the status description / notification list."""
         key = self.entity_description.key
         if key == "status_code":
-            return {"description": self._heat_source.status_description}
+            language = getattr(getattr(self.hass, "config", None), "language", None)
+            return self._heat_source.status_attributes(language)
         if key == "active_notifications":
             return {"notifications": self._heat_source.notifications or []}
         return None

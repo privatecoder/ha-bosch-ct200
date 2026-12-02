@@ -7,6 +7,8 @@ from datetime import timedelta
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
+import re
+
 import pytest
 
 from custom_components.bosch import devices
@@ -329,21 +331,63 @@ async def test_heat_source_model_states_and_unknown_mode_logged_once(caplog):
     assert hs.status_code == 999 and hs.status_description is None
 
 
-def test_status_code_table_matches_manual():
-    assert STATUS_CODE_DESCRIPTIONS == {
-        200: "Heating active",
-        201: "DHW active",
-        202: "Anti-cycle (heating)",
-        203: "Standby",
-        204: "Standby, boiler temperature above setpoint",
-        208: "Flue gas test mode",
-        227: "No ionisation after ignition",
-        229: "Loss of ionisation during operation",
-        270: "Ignition mode",
-        283: "Burner start",
-        305: "Anti-cycle after DHW",
-        308: "Pump running",
-    }
+# Cause codes of the Condens 6000 W manual (6 721 836 887, troubleshooting section).
+MANUAL_CODES = [200, 201, 202, 203, 204, 205, 207, 208, 210, 211, 212, 213, 214, 215, 216, 217, 218, 219, 220, 221, 222, 223, 224, 225, 227, 228, 229, 230, 231, 232, 233, 234, 237, 238, 239, 240, 241, 242, 243, 244, 245, 246, 247, 248, 249, 250, 251, 252, 253, 254, 255, 256, 257, 258, 259, 260, 261, 262, 263, 264, 265, 266, 267, 268, 269, 270, 271, 272, 273, 274, 276, 277, 278, 279, 280, 281, 282, 283, 284, 285, 286, 287, 288, 289, 290, 305, 306, 307, 308, 309, 310, 311, 312, 313, 314, 315, 316, 317, 318, 321, 322, 323, 324, 325, 326, 327, 328, 329, 332, 333, 338, 341, 342, 343, 344, 345, 346, 347, 348, 349, 350, 351, 353, 354, 357, 358, 359, 362, 364, 365, 372, 373, 374, 375, 376, 380, 800, 808, 810, 828]
+
+
+def test_every_manual_status_code_is_described():
+    from custom_components.bosch.status_codes import STATUS_CODES, describe
+
+    assert sorted(STATUS_CODES) == MANUAL_CODES
+    for code, entry in STATUS_CODES.items():
+        assert entry.category in {"operation", "blocking", "locking", "warning"}, code
+        assert entry.en and entry.de, code
+        assert entry.display is None or re.fullmatch(r"[0-9A-Z]{2}", entry.display), code
+        assert describe(code, "de") == entry.de and describe(code, "en") == entry.en
+    assert STATUS_CODE_DESCRIPTIONS == {c: e.en for c, e in STATUS_CODES.items()}
+
+
+def test_status_code_examples():
+    from custom_components.bosch.status_codes import STATUS_CODES
+
+    assert STATUS_CODES[204].category == "operation"
+    assert STATUS_CODES[308].en == "Pump running with air"  # was "Pump running" before v0.5.5
+    assert STATUS_CODES[207].display == "CE"
+    assert STATUS_CODES[227].category == "locking" and STATUS_CODES[227].display == "EA"
+    assert STATUS_CODES[349].category == "blocking" and STATUS_CODES[349].display == "EF"
+
+
+@pytest.mark.parametrize(
+    ("code", "display", "category"),
+    [
+        (213, None, "blocking"),  # ambiguous in the manual
+        (237, None, "locking"),  # C4 in the overview, F0 in the lock-out table
+        (224, "E9", "locking"),  # in both fault tables
+        (227, "EA", "locking"),
+        (240, "D1", "locking"),
+        (241, "D1", "locking"),
+        (328, "F7", "locking"),
+        (351, "E2", "warning"),
+        (362, "9A", "locking"),
+        (353, None, "warning"),  # printed placeholder "--"
+        (308, None, "warning"),
+        (314, None, "warning"),
+    ],
+)
+def test_status_code_exceptions(code, display, category):
+    from custom_components.bosch.status_codes import STATUS_CODES
+
+    assert (STATUS_CODES[code].display, STATUS_CODES[code].category) == (display, category)
+
+
+def test_unknown_status_code_has_empty_attributes():
+    from custom_components.bosch.rest_heat_source import RestHeatSource
+
+    hs = RestHeatSource.__new__(RestHeatSource)
+    hs._status_code = 999
+    assert hs.status_attributes("de") == {"description": None, "display_code": None, "category": None}
+    hs._status_code = None
+    assert hs.status_attributes("en") == {"description": None, "display_code": None, "category": None}
 
 
 @pytest.mark.asyncio
@@ -425,8 +469,15 @@ async def test_sensor_platform_adds_heat_source_sensors_with_metadata():
     assert sensors["burner_starts"].native_value == 55300
     assert sensors["status_code"].native_value == 204
     assert sensors["status_code"].extra_state_attributes == {
-        "description": "Standby, boiler temperature above setpoint"
+        "description": "Standby, boiler temperature above setpoint",
+        "display_code": None,
+        "category": "operation",
     }
+    sensors["status_code"].hass = MagicMock()
+    sensors["status_code"].hass.config.language = "de"
+    assert sensors["status_code"].extra_state_attributes["description"] == (
+        "Bereitschaft, Kesseltemperatur über Sollwert"
+    )
     assert sensors["display_code"].native_value == "none"  # A15
     assert sensors["active_notifications"].native_value == 0
     assert sensors["active_notifications"].extra_state_attributes == {"notifications": []}
