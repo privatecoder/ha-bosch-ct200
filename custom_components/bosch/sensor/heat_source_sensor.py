@@ -61,6 +61,13 @@ HEAT_SOURCE_SENSORS: tuple[HeatSourceSensorDescription, ...] = (
         icon="mdi:fire",
     ),
     HeatSourceSensorDescription(
+        key="power_request",
+        source="power_request",
+        native_unit_of_measurement=PERCENTAGE,
+        state_class=SensorStateClass.MEASUREMENT,
+        icon="mdi:fire-alert",
+    ),
+    HeatSourceSensorDescription(
         key="pump_modulation",
         source="pump_modulation",
         native_unit_of_measurement=PERCENTAGE,

@@ -129,6 +129,7 @@ class RestGatewayWrapper:
         "/heatSources/CHpumpModulation",
         "/heatSources/flameIndication",
         "/heatSources/numberOfStarts",
+        "/heatingCircuits/hc1/powerSetpoint",
         "/system/appliance/causeCode",
         "/system/appliance/displayCode",
         "/system/appliance/blockingError",
@@ -238,6 +239,7 @@ class RestGatewayWrapper:
             "/heatSources/actualModulation",
             "/heatSources/CHpumpModulation",
             "/heatSources/numberOfStarts",
+            "/heatingCircuits/hc1/powerSetpoint",
             "/system/appliance/causeCode",
             "/heatSources/antiFastCycleTime",
         }

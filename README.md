@@ -104,7 +104,7 @@ boiler data, outdoor and indoor temperature and humidity.
 | Zone *name* | Thermostat (climate entity), manual setpoint, clock program and override |
 | Heating circuit *n* | Heating curve, supply limits and setpoint, boost, night and summer/winter switching |
 | Hot water *n* | DHW mode, temperature and settings |
-| Heat source | Boiler temperatures, burner, modulation, starts, errors |
+| Heat source | Boiler temperatures, burner, modulation, heating circuit power request, starts, errors |
 
 Device names are translated (e.g. German: *Bedienteil EasyControl CT200*, *Heizzone …*,
 *Heizkreis 1*, *Warmwasser 1*, *Wärmeerzeuger*). Entity names are short and prefixed by
@@ -192,6 +192,13 @@ texts fall back to English.
   table), `blocking` (blocking table only) and `warning` (remaining conditions listed in neither fault table). What the
   boiler actually shows is in the display code sensor; follow the boiler's display and
   the manual for what to do. Other boiler models may use codes differently.
+- **Heating circuit power request:** this heat source sensor shows the power (0–100 %)
+  the CT200 reports as requested for heating circuit `hc1`. It is the controller's
+  value; what the boiler itself uses (e.g. its flow setpoint in the info menu) is not
+  available via the cloud. If the request stays above 0 while the boiler reports
+  standby (204) or anti-cycle delay (202), the pause most likely comes from the boiler's
+  own restart logic (anti-cycle time and restart temperature drop) rather than from a
+  missing heat demand.
 - **Diagnostics:** *Settings → Devices & services → Bosch CT200 → Download diagnostics*.
   Tokens and identifiers are redacted; prefer it over logs. Log messages of the
   integration show only the last three characters of the gateway ID and UUID; Home

@@ -55,6 +55,9 @@
       "burner_modulation": {
         "name": "Brennermodulation"
       },
+      "power_request": {
+        "name": "Leistungsanforderung Heizkreis"
+      },
       "pump_modulation": {
         "name": "Pumpenmodulation"
       },
