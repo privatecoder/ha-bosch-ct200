@@ -55,6 +55,9 @@
       "burner_modulation": {
         "name": "Burner modulation"
       },
+      "power_request": {
+        "name": "Heating circuit power request"
+      },
       "pump_modulation": {
         "name": "Pump modulation"
       },

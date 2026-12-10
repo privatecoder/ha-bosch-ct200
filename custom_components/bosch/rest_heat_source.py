@@ -64,6 +64,8 @@ class RestHeatSource:
         "maintenance_request": "/system/appliance/maintenanceRequest",
         "active_notifications": "/notifications",
         "anti_cycle_time": "/heatSources/antiFastCycleTime",
+        # Power the CT200 requests from the boiler for heating circuit hc1 (%).
+        "power_request": "/heatingCircuits/hc1/powerSetpoint",
     }
 
     def __init__(
@@ -91,6 +93,7 @@ class RestHeatSource:
         self._maintenance_request: bool | None = None
         self._notifications: list[Any] | None = None
         self._anti_cycle_time: float | None = None
+        self._power_request: float | None = None
         self._logged_unknown_modes: set[str] = set()
         self._update_initialized = False
 
@@ -132,6 +135,7 @@ class RestHeatSource:
             "burner_starts",
             "status_code",
             "anti_cycle_time",
+            "power_request",
         ):
             value = _as_float(self._cached(attribute))
             if value is not None:
@@ -174,6 +178,11 @@ class RestHeatSource:
         if self._supply_temperature is None or self._return_temperature is None:
             return None
         return round(self._supply_temperature - self._return_temperature, 2)
+
+    @property
+    def power_request(self) -> float | None:
+        """Return the power the controller requests from the boiler in %."""
+        return self._power_request
 
     @property
     def burner_modulation(self) -> float | None:

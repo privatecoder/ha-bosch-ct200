@@ -3,6 +3,21 @@
 All notable changes to this integration. Versions follow the GitHub releases;
 each entry lists what changed and what to do when upgrading.
 
+## v0.5.7 – 2026-12-10
+
+### Added
+
+- Heat source sensor **Heating circuit power request** (German *Leistungsanforderung
+  Heizkreis*): the power (0–100 %) the CT200 reports as requested for heating circuit
+  `hc1` (`/heatingCircuits/hc1/powerSetpoint`). Together with the status code it helps
+  to tell whether a burner pause comes from the boiler (e.g. 204 standby or 202
+  anti-cycle delay while power is requested) or from the controller.
+
+### Upgrading
+
+No action needed; the sensor is created automatically with the other heat source
+entities.
+
 ## v0.5.6 – 2026-12-02
 
 ### Changed

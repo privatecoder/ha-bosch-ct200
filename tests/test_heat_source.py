@@ -46,6 +46,7 @@ LOCKING = "/system/appliance/lockingError"
 MAINTENANCE = "/system/appliance/maintenanceRequest"
 NOTIFICATIONS = "/notifications"
 ANTI_CYCLE = "/heatSources/antiFastCycleTime"
+POWER_REQUEST = "/heatingCircuits/hc1/powerSetpoint"
 ZONE_TEMP = "/zones/zn1/temperatureActual"
 HC_CURVE_MAX = "/heatingCircuits/hc1/heatCurveMax"
 
@@ -63,6 +64,7 @@ LIVE_VALUES = {
     MAINTENANCE: "false",
     NOTIFICATIONS: [],
     ANTI_CYCLE: 15.0,
+    POWER_REQUEST: 100.0,
     ZONE_TEMP: 19.5,
     HC_CURVE_MAX: 42.0,
 }
@@ -135,7 +137,7 @@ def _coordinator(success=True):
 def test_group_layout_and_intervals():
     groups = RestGatewayWrapper.BULK_REQUEST_GROUPS
     assert groups["heat_source"] == [
-        SUPPLY, RETURN, MODULATION, PUMP, FLAME, STARTS, CAUSE, DISPLAY,
+        SUPPLY, RETURN, MODULATION, PUMP, FLAME, STARTS, POWER_REQUEST, CAUSE, DISPLAY,
         BLOCKING, LOCKING, MAINTENANCE, NOTIFICATIONS,
     ]
     assert groups["heat_source_config"] == [ANTI_CYCLE]
@@ -299,6 +301,7 @@ async def test_heat_source_model_parses_live_values():
     assert hs.blocking_error is False and hs.locking_error is False and hs.maintenance_request is False
     assert hs.active_notifications == 0 and hs.notifications == []
     assert hs.anti_cycle_time == 15.0
+    assert hs.power_request == 100.0
 
 
 @pytest.mark.asyncio
@@ -412,6 +415,7 @@ SENSOR_SPECS = {
     "temperature_spread": (SUPPLY, "K", None, SensorStateClass.MEASUREMENT, None),
     "burner_modulation": (MODULATION, PERCENTAGE, None, SensorStateClass.MEASUREMENT, None),
     "pump_modulation": (PUMP, PERCENTAGE, None, SensorStateClass.MEASUREMENT, None),
+    "power_request": (POWER_REQUEST, PERCENTAGE, None, SensorStateClass.MEASUREMENT, None),
     "burner_mode": (FLAME, None, SensorDeviceClass.ENUM, None, None),
     "burner_starts": (STARTS, None, None, SensorStateClass.TOTAL_INCREASING, None),
     "status_code": (CAUSE, None, None, None, None),
